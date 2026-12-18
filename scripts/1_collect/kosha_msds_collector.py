@@ -46,7 +46,7 @@ def _load_dotenv(path):
                 os.environ[k] = v
 
 
-_load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
+_load_dotenv(str(ROOT / ".env"))
 SERVICE_KEY = os.environ.get("KOSHA_SERVICE_KEY")
 if SERVICE_KEY and "%" in SERVICE_KEY:
     # data.go.kr이 발급하는 "URL Encoding" 버전 키 대응: 이미 %XX 인코딩된 상태이므로

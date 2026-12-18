@@ -2,7 +2,7 @@
 """run_cameo_full.py 산출물을 지표로 집계한다. LLM 호출 없음.
 
     python scripts/6_eval/summarize_cameo_full.py
-    python scripts/6_eval/summarize_cameo_full.py --gen <경로> --eval <경로>   # 아카이브 비교용
+    python scripts/6_eval/summarize_cameo_full.py --gen <경로> --eval <경로>   # 다른 실행 결과 비교용
 
 지표 정의(문서 인용 시 이 정의를 함께 적는다):
   정답률(판정줄)   = kept_cameo_verdict True / 전체
@@ -24,7 +24,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-V6 = ROOT / "archive" / "2026-08-29_generation_prompt_history" / "v6"  # 문서 확정 지표(cameo_service_v6) 산출물
+RESULTS = ROOT / "results"
 
 
 def load(path: Path) -> list[dict]:
@@ -52,8 +52,8 @@ def mean(xs: list) -> float | None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gen", type=Path, default=V6 / "generation_cameo_full.jsonl")
-    ap.add_argument("--eval", type=Path, default=V6 / "eval_cameo_full.jsonl")
+    ap.add_argument("--gen", type=Path, default=RESULTS / "generation_cameo_full_pair_v8b.jsonl")
+    ap.add_argument("--eval", type=Path, default=RESULTS / "eval_cameo_full_pair_v8b.jsonl")
     args = ap.parse_args()
 
     gen = dedupe(load(args.gen), "error")

@@ -14,26 +14,27 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-V6 = ROOT / "archive" / "2026-08-29_generation_prompt_history" / "v6"  # 문서 확정 지표(cameo_service_v6) 산출물
-import sys  # noqa: E402
+RESULTS = ROOT / "results"
 
 sys.path.insert(0, str(ROOT / "scripts" / "5_generation"))
 sys.path.insert(0, str(ROOT / "src"))
 
-from run_cameo_context_pilot import parse_stated_verdict  # noqa: E402
 from run_cameo_full import dedupe_records, load_jsonl  # noqa: E402
+
+from prompts_v7 import parse_stated_verdict  # noqa: E402
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gen", type=Path, default=V6 / "generation_cameo_full.jsonl")
-    ap.add_argument("--eval", type=Path, default=V6 / "eval_cameo_full.jsonl")
-    ap.add_argument("--out", type=Path, default=V6 / "eval_cameo_full_reparsed.jsonl")
+    ap.add_argument("--gen", type=Path, default=RESULTS / "generation_cameo_full_pair_v8b.jsonl")
+    ap.add_argument("--eval", type=Path, default=RESULTS / "eval_cameo_full_pair_v8b.jsonl")
+    ap.add_argument("--out", type=Path, default=RESULTS / "eval_cameo_full_pair_v8b_reparsed.jsonl")
     args = ap.parse_args()
 
     gen = {r["query_id"]: r for r in dedupe_records(load_jsonl(args.gen), "error")}

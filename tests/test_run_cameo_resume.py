@@ -104,7 +104,7 @@ def test_verdict_is_never_model_output():
 
     v8 에서 verdict 를 스키마 필드로 두고 "CAMEO 판정을 그대로 옮기라"고 시켰더니
     1,922건 중 20건(1.04%)에서 판정이 뒤집혔고 18건이 위험을 낮추는 방향이었다
-    (archive/2026-08-29_generation_prompt_history/_v8_verdict_regression/FINDING.md). 이 테스트는 그 설계로 되돌아가는 것을 막는다.
+    (docs/GENERATION.md 참고). 이 테스트는 그 설계로 되돌아가는 것을 막는다.
     """
     import run_cameo_context_pilot as P
 

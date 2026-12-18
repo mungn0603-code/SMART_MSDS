@@ -179,3 +179,16 @@ def test_scripts_support_help_without_side_effects():
         assert proc.returncode == 0, f"{rel} --help failed: {proc.stderr}"
         assert "usage:" in proc.stdout.lower(), f"{rel} missing argparse usage"
     assert DB_PATH.stat().st_mtime_ns == mtime_before, "DB was mutated during --help!"
+
+
+def test_no_archive_path_references_in_code_or_tests():
+    offenders = []
+    this_file = Path(__file__).resolve()
+    for folder in ("src", "app", "scripts", "tests"):
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            if path.resolve() == this_file:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "archive/" in text or 'ROOT / "archive"' in text:
+                offenders.append(str(path.relative_to(ROOT)))
+    assert not offenders, f"Stale archive/ path references found in: {offenders}"

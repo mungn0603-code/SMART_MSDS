@@ -50,8 +50,8 @@ CATEGORY_RANK = {"Incompatible": 3, "Caution": 2, "Compatible": 1, "Unknown": 0}
 #   §10 "피해야 할 물질" 블록 -> 코퍼스 안에서 2회 이상 반복되면 BOILERPLATE(제외),
 #       1회만 등장하면 REVIEW_REQUIRED(제외 — 억지 해석하지 않는다)
 #   블록이 비었거나 "자료없음" -> NO_DIRECT_MSDS_EVIDENCE(제외)
-# 결과적으로 gold_evidence는 100% §2다. 이 규칙은 --corpus-tag 173 재생성으로
-# archive/2026-08-17_baseline/evalset/gold_pair.jsonl 8,700슬롯 전건 재현을 확인했다.
+# 결과적으로 gold_evidence는 100% §2다. 이 규칙은 --corpus-tag service 기준으로
+# data/evalset/gold_pair.jsonl 9,000슬롯 전건 재현을 확인했다(tests/test_evalset_evidence.py).
 EVIDENCE_HEADINGS = {2: "## 유해성·위험성 분류", 10: "## 피해야 할 물질"}
 NODATA = "자료없음"
 # §10 "분리 그룹(segregation group)" 값이 빈 채로 파싱된 청크(pipeline.py 서브필드
