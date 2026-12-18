@@ -25,8 +25,8 @@ docs/REGISTRY.md 1절: 가용성 플래그를 substance_registry에 저장하지
 파이프라인에 들어온다. VIEW는 조회 시점에 계산되므로 어긋날 수 없다.
 물질 수(173 등)를 코드에 하드코딩하지 않는 것도 같은 이유다.
 
-    python scripts/seed_service_corpus.py            # 점검만(변경 없음)
-    python scripts/seed_service_corpus.py --write    # VIEW 생성 + service 태그 반영
+    python scripts/3_corpus/seed_service_corpus.py            # 점검만(변경 없음)
+    python scripts/3_corpus/seed_service_corpus.py --write    # VIEW 생성 + service 태그 반영
 """
 from __future__ import annotations
 

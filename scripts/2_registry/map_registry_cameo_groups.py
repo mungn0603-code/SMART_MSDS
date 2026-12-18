@@ -8,8 +8,8 @@ Classification(hid=86). cameochemicals.noaa.gov 직접 스크레이핑은 robots
 CID 오식별을 막기 위해 PubChem MolecularFormula를 registry.formula와 대조하고,
 불일치는 리포트에 FORMULA_MISMATCH로 남긴 뒤 기본적으로 적재하지 않는다(--force-mismatch).
 
-    python scripts/map_registry_cameo_groups.py            # 조회 + 리포트만
-    python scripts/map_registry_cameo_groups.py --write    # DB 반영
+    python scripts/2_registry/map_registry_cameo_groups.py            # 조회 + 리포트만
+    python scripts/2_registry/map_registry_cameo_groups.py --write    # DB 반영
 """
 from __future__ import annotations
 

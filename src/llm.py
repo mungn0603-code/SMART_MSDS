@@ -16,12 +16,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import logging
 import os
 import random
+import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -32,11 +36,10 @@ REASONING_EFFORT = "high"
 
 # 2026-08-29: Generation/Judge 기준 모델을 NVIDIA NIM
 # (nvidia/nemotron-3-nano-omni-30b-a3b-reasoning)에서 Upstage Solar 로 교체했다.
-# 종전 모델로 낸 173 코퍼스 지표는 archive/2026-08-17_baseline/ 에 보존한다.
 
 
 def _load_dotenv(path: Path = ROOT / ".env") -> None:
-    """이미 설정된 환경변수는 덮어쓰지 않음 (01_collection 수집기와 동일 규약)."""
+    """이미 설정된 환경변수는 덮어쓰지 않음 (수집기와 동일 규약)."""
     if not path.exists():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -49,18 +52,20 @@ def _load_dotenv(path: Path = ROOT / ".env") -> None:
 
 
 def _ensure_ca_bundle() -> None:
-    """huggingface_hub 때와 동일한 SSL 문제 예방.
+    """Windows 환경에서 커스텀 로컬 루트 CA 번들이 존재할 때만 선택적으로 적용한다.
 
-    certifi 번들에 로컬 루트 CA가 없어 인증서 검증이 실패하는 환경이다.
-    Windows 인증서 저장소에서 만들어 둔 번들이 있으면 그것을 쓴다.
-    검증을 끄지는 않는다. (생성: docs/stage4_design_changes_2026-08-06.md §9)
+    Linux/macOS 또는 번들이 없는 환경에서는 시스템 기본 CA 저장소를 그대로 사용한다.
+    SSL 검증은 절대 비활성화하지 않는다.
     """
-    if "SSL_CERT_FILE" in os.environ:
+    if sys.platform != "win32" or "SSL_CERT_FILE" in os.environ:
         return
-    bundle = Path.home() / ".cache" / "win_ca_bundle.pem"
-    if bundle.exists():
-        os.environ["SSL_CERT_FILE"] = str(bundle)
-        os.environ.setdefault("REQUESTS_CA_BUNDLE", str(bundle))
+    try:
+        bundle = Path.home() / ".cache" / "win_ca_bundle.pem"
+        if bundle.is_file():
+            os.environ["SSL_CERT_FILE"] = str(bundle)
+            os.environ.setdefault("REQUESTS_CA_BUNDLE", str(bundle))
+    except OSError as exc:
+        logger.debug("Optional Windows CA bundle lookup skipped: %s", exc)
 
 
 def api_key() -> str:
@@ -122,17 +127,15 @@ def chat(
         },
         method="POST",
     )
-    # 일시적 서버 과부하(503)/rate limit(429) 재시도. 그 외 오류(4xx 등)는 즉시 올린다.
-    # 2026-08-17 전수실행(workers=16, 2,054건)에서 685건이 429로 재시도 소진 후 실패한 걸
-    # 보고 강화함: 기존 4회/최대 21초는 동시 스레드 다수가 거의 같은 타이밍에 몰려 재충돌하는
-    # thundering herd를 못 버텼다. 시도 6회로 늘리고, 서버가 Retry-After를 주면 그걸 우선
-    # 쓰고, 스레드 간 재시도 타이밍을 어긋나게 하는 jitter를 추가했다.
-    for attempt in range(6):
+    # 일시적 서버 과부하(5xx)/rate limit(429) 및 네트워크 오류(URLError/TimeoutError) 재시도.
+    # 그 외 HTTP 4xx 오류는 즉시 올린다.
+    max_attempts = 6
+    for attempt in range(max_attempts):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            if e.code not in (429, 500, 502, 503, 504) or attempt == 5:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == max_attempts - 1:
                 raise
             retry_after = e.headers.get("Retry-After") if e.headers else None
             try:
@@ -140,6 +143,19 @@ def chat(
             except ValueError:
                 wait = 2**attempt * 3
             wait += random.uniform(0, wait * 0.5)
+            logger.warning("LLM HTTP %s (attempt %d/%d); retrying in %.1fs", e.code, attempt + 1, max_attempts, wait)
+            time.sleep(wait)
+        except (urllib.error.URLError, TimeoutError) as e:
+            if attempt == max_attempts - 1:
+                raise
+            wait = 2**attempt * 3 + random.uniform(0, 2**attempt * 1.5)
+            logger.warning(
+                "LLM network/timeout error %s (attempt %d/%d); retrying in %.1fs",
+                type(e).__name__,
+                attempt + 1,
+                max_attempts,
+                wait,
+            )
             time.sleep(wait)
 
 
@@ -150,27 +166,29 @@ def ask(prompt: str, **kw) -> str:
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="연결 점검(키 원문 미출력)")
     ap.add_argument("--prompt", help="단발 질의")
     args = ap.parse_args()
 
     if args.check:
-        print(f"모델      : {MODEL}")
-        print(f"엔드포인트 : {INVOKE_URL}")
-        print(f"API 키    : {key_fingerprint()}")  # 원문 아님
+        logger.info("모델      : %s", MODEL)
+        logger.info("엔드포인트 : %s", INVOKE_URL)
+        logger.info("API 키    : %s", key_fingerprint())  # 원문 아님
         try:
             out = ask("한 단어로만 답하시오: 물의 화학식은?", max_tokens=2048, reasoning_effort="low")
-            print(f"응답      : {out.strip()[:200]}")
-            print("연결 정상")
+            logger.info("응답      : %s", out.strip()[:200])
+            logger.info("연결 정상")
         except Exception as e:  # noqa: BLE001
-            print(f"연결 실패 : {type(e).__name__}: {str(e)[:300]}")
+            logger.error("연결 실패 : %s: %s", type(e).__name__, str(e)[:300])
             raise SystemExit(1) from e
     elif args.prompt:
-        print(ask(args.prompt))
+        logger.info("%s", ask(args.prompt))
     else:
         ap.print_help()
 
 
 if __name__ == "__main__":
     main()
+

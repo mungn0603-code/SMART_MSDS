@@ -14,20 +14,16 @@
   embed_corpus()가 정상 인코딩하게 둔다. 아래에서 chunk_id뿐 아니라 텍스트 해시까지
   대조해 그런 경우를 막는다.
 
-    python scripts/build_service_embedding_cache.py
+    python scripts/3_corpus/build_service_embedding_cache.py
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import sys
 from pathlib import Path
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
-
-import retrieval as R  # noqa: E402
 
 MODEL, GRAN = "bge-m3-ko", "section"
 SOURCE_TAGS = ("173", "core")
@@ -39,11 +35,22 @@ def _digest(text: str) -> str:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description="기존 임베딩 캐시에서 service 코퍼스 캐시 조립")
+    ap.add_argument("--model", default=MODEL, help="임베딩 모델 키")
+    ap.add_argument("--granularity", default=GRAN, help="청크 단위(section)")
+    ap.add_argument("--target-tag", default=TARGET_TAG, help="생성할 대상 corpus_tag")
+    args = ap.parse_args()
+
+    sys.path.insert(0, str(ROOT / "src"))
+    import numpy as np
+
+    import retrieval as R
+
     pool: dict[str, np.ndarray] = {}
     pool_hash: dict[str, str] = {}
     for tag in SOURCE_TAGS:
-        corpus = R.load_corpus(GRAN, corpus_tag=tag)
-        path = R.CACHE_DIR / f"emb_{MODEL}_{GRAN}_{tag}.npy"
+        corpus = R.load_corpus(args.granularity, corpus_tag=tag)
+        path = R.CACHE_DIR / f"emb_{args.model}_{args.granularity}_{tag}.npy"
         if not path.exists():
             raise SystemExit(f"원본 캐시 없음: {path}")
         vecs = np.load(path)
@@ -54,7 +61,7 @@ def main() -> int:
             pool_hash[cid] = _digest(text)
         print(f"  {tag}: {len(corpus)}청크 적재")
 
-    target = R.load_corpus(GRAN, corpus_tag=TARGET_TAG)
+    target = R.load_corpus(args.granularity, corpus_tag=args.target_tag)
     missing = [c for c in target.chunk_ids if c not in pool]
     if missing:
         raise SystemExit(
@@ -66,9 +73,9 @@ def main() -> int:
             f"텍스트가 바뀐 청크 {len(changed)}개 - 캐시 재사용 불가(재청킹된 것): {changed[:5]}")
 
     out = np.stack([pool[c] for c in target.chunk_ids])
-    dest = R.CACHE_DIR / f"emb_{MODEL}_{GRAN}_{TARGET_TAG}.npy"
+    dest = R.CACHE_DIR / f"emb_{args.model}_{args.granularity}_{args.target_tag}.npy"
     np.save(dest, out)
-    print(f"\n{TARGET_TAG}: {len(target)}청크 / {out.shape} -> {dest.name}")
+    print(f"\n{args.target_tag}: {len(target)}청크 / {out.shape} -> {dest.name}")
     print("  (재인코딩 없이 조립. 텍스트 해시 전건 일치 확인)")
     return 0
 

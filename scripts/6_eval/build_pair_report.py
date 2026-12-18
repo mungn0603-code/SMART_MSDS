@@ -1,86 +1,27 @@
 # -*- coding: utf-8 -*-
 """전체 물질쌍 판정+MSDS(§2·§10) 근거 설명을 단일 HTML 보고서로 만든다.
 
-입력(이미 완료된 전수실행 산출물, 재생성 없음):
-  archive/2026-08-29_generation_prompt_history/v6/generation_cameo_full.jsonl (435쌍×5템플릿=2160건, LLM 설명)
-  archive/2026-08-29_generation_prompt_history/v6/eval_cameo_full.jsonl        (Judge 채점: 정답/faithful/abstain)
-출력:
-  results/pair_verdict_report.html
+사용법:
+  python scripts/6_eval/build_pair_report.py \
+      --gen results/generation_cameo_full_pair_v8b.jsonl \
+      --eval results/eval_cameo_full_pair_v8b.jsonl \
+      --out results/pair_verdict_report.html
 """
+
+from __future__ import annotations
+
+import argparse
 import json
+from collections import Counter, defaultdict
 from pathlib import Path
-from collections import defaultdict, Counter
 
 ROOT = Path(__file__).resolve().parents[2]
-V6 = ROOT / "archive" / "2026-08-29_generation_prompt_history" / "v6"  # 문서 확정 지표(cameo_service_v6) 산출물
-gen_path = V6 / "generation_cameo_full.jsonl"
-eval_path = V6 / "eval_cameo_full.jsonl"
-out_path = ROOT / "results" / "pair_verdict_report.html"
-
-gen = {}
-with open(gen_path, encoding="utf-8") as f:
-    for line in f:
-        r = json.loads(line)
-        gen[r["query_id"]] = r
-
-ev = {}
-with open(eval_path, encoding="utf-8") as f:
-    for line in f:
-        r = json.loads(line)
-        ev[r["query_id"]] = r
-
-pairs = defaultdict(list)
-for qid, g in gen.items():
-    pairs[(g["cas_a"], g["cas_b"])].append(qid)
-
-rows = []
-for (cas_a, cas_b), qids in pairs.items():
-    rep_qid = sorted(qids)[0]  # t0 템플릿을 대표 설명으로 사용
-    g0 = gen[rep_qid]
-    n_total = len(qids)
-    n_correct = sum(1 for q in qids if ev.get(q, {}).get("answer_correct"))
-    n_faithful = sum(1 for q in qids if ev.get(q, {}).get("faithful"))
-    n_abstain = sum(1 for q in qids if ev.get(q, {}).get("abstained"))
-    rows.append({
-        "cas_a": cas_a, "cas_b": cas_b,
-        "name_a": g0["name_a"], "name_b": g0["name_b"],
-        "verdict": g0["matrix_verdict"],
-        "explanation": g0["generated_answer"],
-        "n_total": n_total, "n_correct": n_correct,
-        "n_faithful": n_faithful, "n_abstain": n_abstain,
-    })
-
-sev = {"Incompatible": 0, "Caution": 1, "Compatible": 2}
-rows.sort(key=lambda r: (sev.get(r["verdict"], 9), r["name_a"], r["name_b"]))
-
-print("total pairs:", len(rows))
-print(Counter(r["verdict"] for r in rows))
-print(rows[0]["name_a"], rows[0]["name_b"], rows[0]["verdict"], rows[0]["n_correct"], "/", rows[0]["n_total"])
-
-import html as _html
+DEFAULT_GEN = ROOT / "results" / "generation_cameo_full_pair_v8b.jsonl"
+DEFAULT_EVAL = ROOT / "results" / "eval_cameo_full_pair_v8b.jsonl"
+DEFAULT_OUT = ROOT / "results" / "pair_verdict_report.html"
 
 VERDICT_LABEL = {"Incompatible": "부적합", "Caution": "주의", "Compatible": "적합"}
 VERDICT_CLASS = {"Incompatible": "bad", "Caution": "warn", "Compatible": "ok"}
-
-data_rows = []
-for r in rows:
-    data_rows.append({
-        "a": r["name_a"], "b": r["name_b"],
-        "casA": r["cas_a"], "casB": r["cas_b"],
-        "verdict": r["verdict"],
-        "label": VERDICT_LABEL.get(r["verdict"], r["verdict"]),
-        "cls": VERDICT_CLASS.get(r["verdict"], ""),
-        "correct": r["n_correct"], "total": r["n_total"],
-        "faithful": r["n_faithful"], "abstain": r["n_abstain"],
-        "explain": r["explanation"],
-    })
-
-n_total = len(rows)
-n_correct_all = sum(r["n_correct"] for r in rows)
-n_q_all = sum(r["n_total"] for r in rows)
-n_faithful_all = sum(r["n_faithful"] for r in rows)
-counts = Counter(r["verdict"] for r in rows)
-data_json = json.dumps(data_rows, ensure_ascii=False)
 
 HTML_HEAD = """<!DOCTYPE html>
 <html lang="ko">
@@ -106,9 +47,6 @@ padding:10px 16px;min-width:110px;}
 input[type=text]{flex:1;min-width:200px;padding:9px 12px;border:1px solid var(--bd);
 border-radius:8px;font-size:.9rem;}
 select{padding:9px 10px;border:1px solid var(--bd);border-radius:8px;font-size:.9rem;background:#fff;}
-"""
-
-HTML_HEAD2 = """
 table{width:100%;border-collapse:collapse;background:var(--surf);
 border:1px solid var(--bd);border-radius:10px;overflow:hidden;}
 th{text-align:left;font-size:.72rem;color:var(--mut);text-transform:uppercase;
@@ -139,9 +77,8 @@ font-size:.78rem;color:var(--mut);line-height:1.6;}
 
 BODY_TOP = """
 <h1>SMART-MSDS 물질쌍 판정 보고서</h1>
-<p class="sub">CAMEO 68그룹 판정 + KOSHA MSDS §2·§10 근거 기반 LLM 설명 · 전수실행 결과
-(재생성 없음, 2026-08-17 완료본 그대로) · 판정 자체는 CAMEO 매트릭스가 근거이며
-LLM은 §2·§10 원문으로 설명만 함</p>
+<p class="sub">CAMEO 68그룹 판정 + KOSHA MSDS §2·§10 근거 기반 LLM 설명 · 판정 자체는
+CAMEO 매트릭스가 근거이며 LLM은 §2·§10 원문으로 설명만 함</p>
 <div class="stats">
 <div class="stat"><b>@@TOTAL@@</b><span>전체 물질쌍</span></div>
 <div class="stat"><b>@@BAD@@</b><span>부적합(Incompatible)</span></div>
@@ -176,21 +113,44 @@ BODY_BOTTOM = """
 const rows = JSON.parse(document.getElementById('rowdata').textContent);
 const tb = document.getElementById('tb');
 function scoreCls(n, total){ return n === total ? 'full' : (n === 0 ? '' : 'partial'); }
+function mkChemCell(name, cas){
+  const td = document.createElement('td');
+  td.appendChild(document.createTextNode(name + ' '));
+  const pill = document.createElement('span');
+  pill.className = 'pill';
+  pill.textContent = '(' + cas + ')';
+  td.appendChild(pill);
+  return td;
+}
 function render(list){
   tb.innerHTML = '';
-  list.forEach((r, i) => {
+  list.forEach((r) => {
     const tr = document.createElement('tr');
     tr.className = 'pair-row';
-    tr.innerHTML =
-      '<td>' + r.a + ' <span class="pill">(' + r.casA + ')</span></td>' +
-      '<td>' + r.b + ' <span class="pill">(' + r.casB + ')</span></td>' +
-      '<td><span class="badge ' + r.cls + '">' + r.label + '</span></td>' +
-      '<td class="score ' + scoreCls(r.correct, r.total) + '">' + r.correct + '/' + r.total + '</td>' +
-      '<td class="score ' + scoreCls(r.faithful, r.total) + '">' + r.faithful + '/' + r.total + '</td>';
+    tr.appendChild(mkChemCell(r.a, r.casA));
+    tr.appendChild(mkChemCell(r.b, r.casB));
+
+    const tdBadge = document.createElement('td');
+    const sp = document.createElement('span');
+    sp.className = 'badge ' + r.cls;
+    sp.textContent = r.label;
+    tdBadge.appendChild(sp);
+    tr.appendChild(tdBadge);
+
+    const tdAcc = document.createElement('td');
+    tdAcc.className = 'score ' + scoreCls(r.correct, r.total);
+    tdAcc.textContent = r.correct + '/' + r.total;
+    tr.appendChild(tdAcc);
+
+    const tdFai = document.createElement('td');
+    tdFai.className = 'score ' + scoreCls(r.faithful, r.total);
+    tdFai.textContent = r.faithful + '/' + r.total;
+    tr.appendChild(tdFai);
+
     const tr2 = document.createElement('tr');
     const td2 = document.createElement('td');
     td2.colSpan = 5; td2.className = 'explain';
-    td2.textContent = r.explain;
+    td2.textContent = r.explain || '';
     tr2.appendChild(td2);
     tr.addEventListener('click', () => {
       const open = td2.classList.toggle('open');
@@ -219,17 +179,104 @@ render(rows);
 </html>
 """
 
-html_out = (
-    HTML_HEAD + HTML_HEAD2 + BODY_TOP
-    .replace("@@TOTAL@@", str(n_total))
-    .replace("@@BAD@@", str(counts.get("Incompatible", 0)))
-    .replace("@@WARN@@", str(counts.get("Caution", 0)))
-    .replace("@@OK@@", str(counts.get("Compatible", 0)))
-    .replace("@@ACC@@", f"{100*n_correct_all/n_q_all:.1f}")
-    .replace("@@NQ@@", str(n_q_all))
-    .replace("@@FAI@@", f"{100*n_faithful_all/n_q_all:.1f}")
-    + BODY_BOTTOM.replace("@@DATA_JSON@@", data_json.replace("</", "<\\/"))
-)
 
-out_path.write_text(html_out, encoding="utf-8")
-print("written:", out_path, len(html_out), "chars")
+def build_report(gen_path: Path, eval_path: Path, out_path: Path) -> Path:
+    if not gen_path.exists():
+        raise SystemExit(f"생성 결과 파일 없음: {gen_path}")
+    if not eval_path.exists():
+        raise SystemExit(f"채점 결과 파일 없음: {eval_path}")
+
+    gen = {}
+    with gen_path.open(encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                r = json.loads(line)
+                gen[r["query_id"]] = r
+
+    ev = {}
+    with eval_path.open(encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                r = json.loads(line)
+                ev[r["query_id"]] = r
+
+    pairs = defaultdict(list)
+    for qid, g in gen.items():
+        pairs[(g["cas_a"], g["cas_b"])].append(qid)
+
+    rows = []
+    for (cas_a, cas_b), qids in pairs.items():
+        rep_qid = sorted(qids)[0]
+        g0 = gen[rep_qid]
+        rows.append(
+            {
+                "cas_a": cas_a,
+                "cas_b": cas_b,
+                "name_a": g0["name_a"],
+                "name_b": g0["name_b"],
+                "verdict": g0["matrix_verdict"],
+                "explanation": g0.get("generated_answer") or "",
+                "n_total": len(qids),
+                "n_correct": sum(1 for q in qids if ev.get(q, {}).get("answer_correct")),
+                "n_faithful": sum(1 for q in qids if ev.get(q, {}).get("faithful")),
+                "n_abstain": sum(1 for q in qids if ev.get(q, {}).get("abstained")),
+            }
+        )
+
+    sev = {"Incompatible": 0, "Caution": 1, "Compatible": 2}
+    rows.sort(key=lambda r: (sev.get(r["verdict"], 9), r["name_a"], r["name_b"]))
+
+    data_rows = [
+        {
+            "a": r["name_a"],
+            "b": r["name_b"],
+            "casA": r["cas_a"],
+            "casB": r["cas_b"],
+            "verdict": r["verdict"],
+            "label": VERDICT_LABEL.get(r["verdict"], r["verdict"]),
+            "cls": VERDICT_CLASS.get(r["verdict"], ""),
+            "correct": r["n_correct"],
+            "total": r["n_total"],
+            "faithful": r["n_faithful"],
+            "abstain": r["n_abstain"],
+            "explain": r["explanation"],
+        }
+        for r in rows
+    ]
+
+    n_total = len(rows)
+    n_correct_all = sum(r["n_correct"] for r in rows)
+    n_q_all = sum(r["n_total"] for r in rows) or 1
+    n_faithful_all = sum(r["n_faithful"] for r in rows)
+    counts = Counter(r["verdict"] for r in rows)
+    data_json = json.dumps(data_rows, ensure_ascii=False)
+
+    html_out = (
+        HTML_HEAD
+        + BODY_TOP.replace("@@TOTAL@@", str(n_total))
+        .replace("@@BAD@@", str(counts.get("Incompatible", 0)))
+        .replace("@@WARN@@", str(counts.get("Caution", 0)))
+        .replace("@@OK@@", str(counts.get("Compatible", 0)))
+        .replace("@@ACC@@", f"{100 * n_correct_all / n_q_all:.1f}")
+        .replace("@@NQ@@", str(n_q_all))
+        .replace("@@FAI@@", f"{100 * n_faithful_all / n_q_all:.1f}")
+        + BODY_BOTTOM.replace("@@DATA_JSON@@", data_json.replace("</", "<\\/"))
+    )
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(html_out, encoding="utf-8")
+    print("written:", out_path, len(html_out), "chars")
+    return out_path
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="물질쌍 판정+MSDS 근거 단일 HTML 보고서 생성")
+    ap.add_argument("--gen", type=Path, default=DEFAULT_GEN, help="생성 결과 JSONL 경로")
+    ap.add_argument("--eval", type=Path, default=DEFAULT_EVAL, help="채점 결과 JSONL 경로")
+    ap.add_argument("--out", type=Path, default=DEFAULT_OUT, help="출력 HTML 경로")
+    args = ap.parse_args()
+    build_report(args.gen, args.eval, args.out)
+
+
+if __name__ == "__main__":
+    main()

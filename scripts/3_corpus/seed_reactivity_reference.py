@@ -3,13 +3,13 @@ CAMEO 68그룹 반응성 참조 DB 시드 스크립트
 source: Cameo_reactivity.csv (Summary / Gas Products / Hazard Codes 3개 차트 + 2개 범례)
 output: reactivity_reference.db (SQLite)
 """
+import argparse
 import csv
 import re
 import sqlite3
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[2]
-CSV_PATH = BASE / "archive" / "01_collection" / "Cameo_reactivity.csv"
 SCHEMA_PATH = BASE / "data" / "schema.sql"
 DB_PATH = BASE / "data" / "reactivity_reference.db"
 
@@ -112,8 +112,16 @@ def parse(rows):
     return groups, summary, gas, hazcode, haz_legend, gas_legend
 
 
-def build_db():
-    rows = load_rows(CSV_PATH)
+def build_db(csv_path: Path, schema_path: Path = SCHEMA_PATH, db_path: Path = DB_PATH, *, force: bool = False):
+    if not csv_path.exists():
+        raise SystemExit(f"입력 CSV를 찾을 수 없습니다: {csv_path}")
+    if db_path.exists() and not force:
+        raise SystemExit(
+            f"대상 DB가 이미 존재합니다: {db_path}\n"
+            "덮어쓰려면 --force 옵션을 명시하세요."
+        )
+
+    rows = load_rows(csv_path)
     groups, summary, gas, hazcode, haz_legend, gas_legend = parse(rows)
 
     assert len(groups) == 68, f"그룹 수 {len(groups)} != 68"
@@ -122,10 +130,10 @@ def build_db():
     assert len(hazcode) == expected_pairs, f"hazcode 쌍 수 {len(hazcode)} != {expected_pairs}"
     assert len(gas) == expected_pairs, f"gas 쌍 수 {len(gas)} != {expected_pairs}"
 
-    if DB_PATH.exists():
-        DB_PATH.unlink()
-    conn = sqlite3.connect(DB_PATH)
-    conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    if db_path.exists():
+        db_path.unlink()
+    conn = sqlite3.connect(db_path)
+    conn.executescript(schema_path.read_text(encoding="utf-8"))
     cur = conn.cursor()
 
     cur.executemany(
@@ -177,6 +185,7 @@ def build_db():
     conn.commit()
     return conn
 
+
 def report(conn):
     cur = conn.cursor()
     checks = [
@@ -199,8 +208,19 @@ def report(conn):
     print("category breakdown:", cur.fetchall())
 
 
-if __name__ == "__main__":
-    connection = build_db()
+def main() -> None:
+    ap = argparse.ArgumentParser(description="CAMEO 68그룹 반응성 참조 SQLite DB 생성")
+    ap.add_argument("--csv", type=Path, required=True, help="Cameo_reactivity.csv 경로")
+    ap.add_argument("--schema", type=Path, default=SCHEMA_PATH, help="schema.sql 경로")
+    ap.add_argument("--db", type=Path, default=DB_PATH, help="생성할 SQLite DB 경로")
+    ap.add_argument("--force", action="store_true", help="기존 DB 파일이 있을 때 삭제 후 재생성")
+    args = ap.parse_args()
+
+    connection = build_db(args.csv, args.schema, args.db, force=args.force)
     report(connection)
     connection.close()
-    print(f"\nDB 생성 완료: {DB_PATH}")
+    print(f"\nDB 생성 완료: {args.db}")
+
+
+if __name__ == "__main__":
+    main()

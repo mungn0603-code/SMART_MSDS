@@ -7,8 +7,8 @@
 chunk_id로 본문을 조회해 프롬프트에 넣기만 한다. 재개 가능: 이미 생성된 query_id는
 건너뛴다(장시간 배치 중 크래시/중단 대비, 매 건 즉시 flush).
 
-  python scripts/generate_baseline.py            # 전체 2,160건(이어서 실행 가능)
-  python scripts/generate_baseline.py --n 20      # 파일럿
+  python scripts/5_generation/generate_baseline.py            # 전체 2,160건(이어서 실행 가능)
+  python scripts/5_generation/generate_baseline.py --n 20      # 파일럿
 """
 
 from __future__ import annotations

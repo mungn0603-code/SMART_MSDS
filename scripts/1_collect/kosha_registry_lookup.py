@@ -18,9 +18,9 @@ parse_chem_list / msds_chem_id_cache를 그대로 재사용한다. 이 스크립
 
 KOSHA 물질명은 절대 registry에 덮어쓰지 않는다. 이름 차이는 리포트로만 남긴다.
 
-  python scripts/kosha_registry_lookup.py             # 캐시만 사용(네트워크 없음)
-  python scripts/kosha_registry_lookup.py --fetch     # 캐시 없는 CAS만 실제 API 조회
-  python scripts/kosha_registry_lookup.py --fetch --limit 10
+  python scripts/1_collect/kosha_registry_lookup.py             # 캐시만 사용(네트워크 없음)
+  python scripts/1_collect/kosha_registry_lookup.py --fetch     # 캐시 없는 CAS만 실제 API 조회
+  python scripts/1_collect/kosha_registry_lookup.py --fetch --limit 10
 """
 
 from __future__ import annotations

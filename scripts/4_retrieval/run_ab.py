@@ -115,7 +115,7 @@ def prepare(gran: str, gold: list[dict], task: str, sections: set[int] | None = 
         raise SystemExit(
             "[중단] 이 pair 평가셋에는 gold_evidence가 없다. gold_section으로 채점하면"
             " §10 boilerplate가 정답에 섞여 evidence 기준 수치와 비교 불가.\n"
-            "        python scripts/evalset_pairs.py --corpus-tag <tag> 로 평가셋을 재생성할 것."
+            "        python scripts/4_retrieval/evalset_pairs.py --corpus-tag <tag> 로 평가셋을 재생성할 것."
         )
 
     kept, gold_sets = [], []

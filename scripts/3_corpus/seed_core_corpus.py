@@ -9,8 +9,8 @@
 후보라는 뜻이 아님). Registry는 식별 축, corpus 편입은 RAG 축 - 아래 4개
 범주로 나눠 무엇이 왜 빠졌는지 전부 보고한다(침묵 금지).
 
-  python scripts/seed_core_corpus.py            # 점검만(변경 없음)
-  python scripts/seed_core_corpus.py --write    # rag_corpus_membership에 반영
+  python scripts/3_corpus/seed_core_corpus.py            # 점검만(변경 없음)
+  python scripts/3_corpus/seed_core_corpus.py --write    # rag_corpus_membership에 반영
 """
 
 from __future__ import annotations

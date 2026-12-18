@@ -11,8 +11,8 @@
 
 티어: X = ② 미충족(선택 목록 제외) / A = ③④⑤ 전부 / B1 = ④ 결여 / C = ⑤ 결여
 
-    python scripts/service_contract_audit.py                    # 요약 + CSV
-    python scripts/service_contract_audit.py --out <path.csv>
+    python scripts/2_registry/service_contract_audit.py                    # 요약 + CSV
+    python scripts/2_registry/service_contract_audit.py --out <path.csv>
 """
 from __future__ import annotations
 

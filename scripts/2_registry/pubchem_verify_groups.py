@@ -21,13 +21,14 @@ INSERT(하나의 물질이 여러 그룹에 속하는 CAMEO 실제 구조를 반
 (같은 그룹의 다른 대표물질 사용)으로 대응하는 게 설계 원칙(decisions.md 1.2c,
 실제 폴백 함수는 02_classification/group_fallback.py).
 """
+import argparse
 import csv
 import json
 import sqlite3
-import sys
 import time
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,8 +67,8 @@ def cid_to_cameo_groups(cid):
     ]
 
 
-def load_targets_from_csv():
-    with open(CSV_PATH, encoding="utf-8-sig") as f:
+def load_targets_from_csv(csv_path: Path = CSV_PATH):
+    with open(csv_path, encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
     return [
         {"cas_number": r["cas_number"], "chemical_name": r["chemical_name"], "expected_groups": [r["group_name"]]}
@@ -75,33 +76,37 @@ def load_targets_from_csv():
     ]
 
 
-def load_targets_from_db():
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
-    cur.execute(
-        """
-        SELECT c.cas_number, c.chemical_name, g.group_name
-        FROM chemicals c
-        LEFT JOIN chemical_group_membership m ON m.chemical_id = c.chemical_id
-        LEFT JOIN reactivity_groups g ON g.group_id = m.group_id
-        ORDER BY c.cas_number
-        """
-    )
-    by_cas = {}
-    for cas, name, group_name in cur.fetchall():
-        entry = by_cas.setdefault(cas, {"cas_number": cas, "chemical_name": name, "expected_groups": []})
-        if group_name:
-            entry["expected_groups"].append(group_name)
-    con.close()
+def load_targets_from_db(db_path: Path = DB_PATH):
+    with closing(sqlite3.connect(db_path)) as con:
+        cur = con.cursor()
+        cur.execute(
+            """
+            SELECT c.cas_number, c.chemical_name, g.group_name
+            FROM chemicals c
+            LEFT JOIN chemical_group_membership m ON m.chemical_id = c.chemical_id
+            LEFT JOIN reactivity_groups g ON g.group_id = m.group_id
+            ORDER BY c.cas_number
+            """
+        )
+        by_cas = {}
+        for cas, name, group_name in cur.fetchall():
+            entry = by_cas.setdefault(cas, {"cas_number": cas, "chemical_name": name, "expected_groups": []})
+            if group_name:
+                entry["expected_groups"].append(group_name)
     return list(by_cas.values())
 
 
 def main():
-    full = "--full" in sys.argv
-    targets = load_targets_from_db() if full else load_targets_from_csv()
+    ap = argparse.ArgumentParser(description="PubChem CAMEO 68그룹 매핑 교차검증")
+    ap.add_argument("--full", action="store_true", help="chemicals 테이블 전체 대상 검증")
+    ap.add_argument("--db", type=Path, default=DB_PATH, help="대상 SQLite DB 경로")
+    args = ap.parse_args()
+
+    full = args.full
+    targets = load_targets_from_db(args.db) if full else load_targets_from_csv()
     report_path = REPORT_PATH_FULL if full else REPORT_PATH
 
-    con = sqlite3.connect(DB_PATH)
+    con = sqlite3.connect(args.db)
     cur = con.cursor()
     cur.execute("SELECT group_id, group_name FROM reactivity_groups")
     name_to_gid = dict((name, gid) for gid, name in cur.fetchall())

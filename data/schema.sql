@@ -63,10 +63,10 @@ CREATE INDEX idx_pairs_category ON compatibility_pairs(category);
 -- ---------------------------------------------------------------------------
 -- VIEW substance_status (2026-08-28) — 물질 상태 단일 조회 지점
 --
--- DDL 본문은 scripts/seed_service_corpus.py 의 VIEW_DDL 상수가 단일 출처다.
+-- DDL 본문은 scripts/3_corpus/seed_service_corpus.py 의 VIEW_DDL 상수가 단일 출처다.
 -- 여기에 복사해 두면 두 곳이 어긋나므로 정의는 옮기지 않는다.
--- 재생성: python scripts/seed_service_corpus.py            (점검, VIEW만 갱신)
---         python scripts/seed_service_corpus.py --write    (+ corpus_tag='service' 반영)
+-- 재생성: python scripts/3_corpus/seed_service_corpus.py            (점검, VIEW만 갱신)
+--         python scripts/3_corpus/seed_service_corpus.py --write    (+ corpus_tag='service' 반영)
 --
 -- 노출 컬럼: in_registry / kosha_listed / msds_complete / cameo_matched /
 --            service_eligible / chunks_ready / n_chunks / corpus_membership /

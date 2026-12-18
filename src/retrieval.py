@@ -15,6 +15,7 @@ import hashlib
 import os
 import pickle
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -92,25 +93,24 @@ def load_corpus(granularity: str, corpus_tag: str | None = None) -> Corpus:
     관리하고, 여기서 cas_number 기준으로 rag_chunks를 필터링한다 — chunk_id 충돌
     문제와 완전히 무관해지는 방식.
     """
-    con = sqlite3.connect(DB_PATH)
-    con.row_factory = sqlite3.Row
-    if corpus_tag:
-        rows = con.execute(
-            "select rc.chunk_id, rc.text, rc.cas_number, rc.chemical_name, rc.section, rc.item_codes, "
-            "       rc.evidence_grade, rc.evidence_grades, rc.cameo_groups, rc.abstain "
-            "from rag_chunks rc "
-            "join rag_corpus_membership m on m.cas_number = rc.cas_number and m.corpus_tag = ? "
-            "where rc.granularity=? and rc.status='active' order by rc.chunk_id",
-            (corpus_tag, granularity),
-        ).fetchall()
-    else:
-        rows = con.execute(
-            "select chunk_id, text, cas_number, chemical_name, section, item_codes, "
-            "       evidence_grade, evidence_grades, cameo_groups, abstain "
-            "from rag_chunks where granularity=? and status='active' order by chunk_id",
-            (granularity,),
-        ).fetchall()
-    con.close()
+    with closing(sqlite3.connect(DB_PATH)) as con:
+        con.row_factory = sqlite3.Row
+        if corpus_tag:
+            rows = con.execute(
+                "select rc.chunk_id, rc.text, rc.cas_number, rc.chemical_name, rc.section, rc.item_codes, "
+                "       rc.evidence_grade, rc.evidence_grades, rc.cameo_groups, rc.abstain "
+                "from rag_chunks rc "
+                "join rag_corpus_membership m on m.cas_number = rc.cas_number and m.corpus_tag = ? "
+                "where rc.granularity=? and rc.status='active' order by rc.chunk_id",
+                (corpus_tag, granularity),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "select chunk_id, text, cas_number, chemical_name, section, item_codes, "
+                "       evidence_grade, evidence_grades, cameo_groups, abstain "
+                "from rag_chunks where granularity=? and status='active' order by chunk_id",
+                (granularity,),
+            ).fetchall()
     if not rows:
         raise SystemExit(f"rag_chunks 에 granularity={granularity} corpus_tag={corpus_tag} 청크가 없음. "
                           f"pipeline.py 먼저 실행하거나 rag_corpus_membership을 확인할 것.")

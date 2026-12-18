@@ -8,7 +8,7 @@ stated_verdict / kept_cameo_verdict / tag_body_consistent 를 저장된 답변�
 
 원본은 덮어쓰지 않는다(results/ 규약) — 새 파일로 남긴다.
 
-    python scripts/reparse_verdict_line.py
+    python scripts/6_eval/reparse_verdict_line.py
 """
 from __future__ import annotations
 

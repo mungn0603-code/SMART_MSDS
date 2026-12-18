@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """run_cameo_full.py 산출물을 지표로 집계한다. LLM 호출 없음.
 
-    python scripts/summarize_cameo_full.py
-    python scripts/summarize_cameo_full.py --gen <경로> --eval <경로>   # 아카이브 비교용
+    python scripts/6_eval/summarize_cameo_full.py
+    python scripts/6_eval/summarize_cameo_full.py --gen <경로> --eval <경로>   # 아카이브 비교용
 
 지표 정의(문서 인용 시 이 정의를 함께 적는다):
   정답률(판정줄)   = kept_cameo_verdict True / 전체

@@ -10,14 +10,18 @@ gas_product_legend)를 그대로 조회만 한다 — 새 온톨로지/규칙엔
 같은 그룹끼리의 조합(group_a == group_b)은 compatibility_pairs가 아니라
 self_reactivity(대각선 전용 표, 68행)를 쓴다.
 
-  python 04_rag_agent/cameo_group_lookup.py   # 검증 사례 3건 self-check
+  python src/cameo_group_lookup.py   # 검증 사례 3건 self-check
 """
 
 from __future__ import annotations
 
+import logging
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "data" / "reactivity_reference.db"
@@ -159,20 +163,19 @@ CASES = [
 
 
 def demo() -> None:
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
-    ok = True
-    for name_a, cas_a, name_b, cas_b, expected in CASES:
-        result = lookup(cur, cas_a, cas_b)
-        passed = result.category == expected
-        ok &= passed
-        print(f"{'PASS' if passed else 'FAIL'}  {name_a}+{name_b}: got={result.category} expected={expected}")
-        print(format_context(result, name_a, name_b))
-        print()
-    con.close()
+    with closing(sqlite3.connect(DB_PATH)) as con:
+        cur = con.cursor()
+        ok = True
+        for name_a, cas_a, name_b, cas_b, expected in CASES:
+            result = lookup(cur, cas_a, cas_b)
+            passed = result.category == expected
+            ok &= passed
+            logger.info("%s  %s+%s: got=%s expected=%s", "PASS" if passed else "FAIL", name_a, name_b, result.category, expected)
+            logger.info("%s\n", format_context(result, name_a, name_b))
     assert ok, "검증 사례 실패 — lookup 로직 점검 필요"
-    print("전체 통과")
+    logger.info("전체 통과")
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     demo()

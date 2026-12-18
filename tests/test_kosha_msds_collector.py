@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "1_collect"))
-from kosha_msds_collector import parse_chem_list, parse_chem_detail
+from kosha_msds_collector import parse_chem_detail, parse_chem_list  # noqa: E402
 
 FAKE_CHEM_LIST_XML = """<response>
 <header><resultCode>00</resultCode><resultMsg>NORMAL SERVICE.</resultMsg></header>
