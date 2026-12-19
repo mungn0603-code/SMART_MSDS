@@ -15,6 +15,7 @@ import hashlib
 import os
 import pickle
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -28,8 +29,7 @@ RRF_K = 60
 MAX_SEQ_LEN = 2048
 
 # STEP 2/3 실측 확정(2026-08-08): §10 "피해야 할 물질" 중 173종 코퍼스 안에서 2회 이상
-# 반복되는 정형문구 15종(evidence_full173_tagged.jsonl 태깅으로 식별, 목록은
-# archive/2026-08-30_superseded/data_inputs/boilerplate_sec10_values.json)이 BM25 어휘매칭으로 상위 rank를 차지해 실제 evidence(§2 분류)를 밀어내는 문제를
+# 반복되는 정형문구 15종이 BM25 어휘매칭으로 상위 rank를 차지해 실제 evidence(§2 분류)를 밀어내는 문제를
 # 완화하려고 RRF 융합 시 고정 penalty를 도입(Evidence MRR 0.52->0.83).
 # 2026-08-09 확장: gold_evidence 재정의상 상대 물질을 직접 지목하는 §10은 0건 확인됨(§0-3
 # STEP2) - 즉 boilerplate 여부와 무관하게 **§10 청크는 전부 gold_evidence가 될 수 없다**.
@@ -92,25 +92,24 @@ def load_corpus(granularity: str, corpus_tag: str | None = None) -> Corpus:
     관리하고, 여기서 cas_number 기준으로 rag_chunks를 필터링한다 — chunk_id 충돌
     문제와 완전히 무관해지는 방식.
     """
-    con = sqlite3.connect(DB_PATH)
-    con.row_factory = sqlite3.Row
-    if corpus_tag:
-        rows = con.execute(
-            "select rc.chunk_id, rc.text, rc.cas_number, rc.chemical_name, rc.section, rc.item_codes, "
-            "       rc.evidence_grade, rc.evidence_grades, rc.cameo_groups, rc.abstain "
-            "from rag_chunks rc "
-            "join rag_corpus_membership m on m.cas_number = rc.cas_number and m.corpus_tag = ? "
-            "where rc.granularity=? and rc.status='active' order by rc.chunk_id",
-            (corpus_tag, granularity),
-        ).fetchall()
-    else:
-        rows = con.execute(
-            "select chunk_id, text, cas_number, chemical_name, section, item_codes, "
-            "       evidence_grade, evidence_grades, cameo_groups, abstain "
-            "from rag_chunks where granularity=? and status='active' order by chunk_id",
-            (granularity,),
-        ).fetchall()
-    con.close()
+    with closing(sqlite3.connect(DB_PATH)) as con:
+        con.row_factory = sqlite3.Row
+        if corpus_tag:
+            rows = con.execute(
+                "select rc.chunk_id, rc.text, rc.cas_number, rc.chemical_name, rc.section, rc.item_codes, "
+                "       rc.evidence_grade, rc.evidence_grades, rc.cameo_groups, rc.abstain "
+                "from rag_chunks rc "
+                "join rag_corpus_membership m on m.cas_number = rc.cas_number and m.corpus_tag = ? "
+                "where rc.granularity=? and rc.status='active' order by rc.chunk_id",
+                (corpus_tag, granularity),
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "select chunk_id, text, cas_number, chemical_name, section, item_codes, "
+                "       evidence_grade, evidence_grades, cameo_groups, abstain "
+                "from rag_chunks where granularity=? and status='active' order by chunk_id",
+                (granularity,),
+            ).fetchall()
     if not rows:
         raise SystemExit(f"rag_chunks 에 granularity={granularity} corpus_tag={corpus_tag} 청크가 없음. "
                           f"pipeline.py 먼저 실행하거나 rag_corpus_membership을 확인할 것.")

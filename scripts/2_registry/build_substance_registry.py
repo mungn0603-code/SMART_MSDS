@@ -16,8 +16,8 @@ CAMEO chemicals 테이블에 없는 물질(염소·메탄올 등)을 이 스크�
 새로 넣는 일은 없다 - registry에는 올려 검색은 되게 하되 CAMEO 축은 정직하게
 비워 기존 Abstain 로직이 처리하게 둔다.
 
-  python scripts/build_substance_registry.py            # 점검만(변경 없음)
-  python scripts/build_substance_registry.py --write     # substance_registry에 반영
+  python scripts/2_registry/build_substance_registry.py            # 점검만(변경 없음)
+  python scripts/2_registry/build_substance_registry.py --write     # substance_registry에 반영
 """
 
 from __future__ import annotations
@@ -140,7 +140,7 @@ def self_check(rows: list[dict]) -> None:
 def check_kosha_cache() -> None:
     """registry ↔ KOSHA 조회 캐시 정합성. **API를 호출하지 않는다** — 이미 적재된
     msds_chem_id_cache만 읽으므로 키/네트워크 없이 CI에서도 돌아간다. 실제 API
-    조회와 그 결과 검증은 scripts/kosha_registry_lookup.py --fetch 담당.
+    조회와 그 결과 검증은 scripts/1_collect/kosha_registry_lookup.py --fetch 담당.
 
     registry에 물질을 추가하고 lookup을 돌리지 않으면 여기서 잡힌다."""
     con = sqlite3.connect(DB_PATH)
@@ -151,7 +151,7 @@ def check_kosha_cache() -> None:
     unchecked = sorted(reg - set(cache))
     assert not unchecked, (
         f"KOSHA 조회 미실행 CAS {len(unchecked)}종: {unchecked[:10]} "
-        "-> python scripts/kosha_registry_lookup.py --fetch"
+        "-> python scripts/1_collect/kosha_registry_lookup.py --fetch"
     )
     matched = sum(1 for c in reg if cache.get(c))
     print(f"KOSHA 연동 확인: registry {len(reg)}종 전부 조회 완료 "

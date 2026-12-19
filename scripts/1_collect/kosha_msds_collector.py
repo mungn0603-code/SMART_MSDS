@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 KOSHA MSDS Open API 수집 스크립트
-- 대상: 01_collection/undergrad_target_chemicals.csv 200종
+- 대상: data/collection/undergrad_target_chemicals.csv 200종
 - 섹션: 2(유해성위험성) 3(구성성분) 9(물리화학) 10(안정성반응성)
 - 절차: CAS -> getChemList(searchCnd=1)로 chemId 조회 -> getChemDetail0X 4회
 - 쿼터: 엔드포인트별 개별 일 1,000회 한도. 실사용(엔드포인트당 최대 200회)이 한도 대비
@@ -46,7 +46,7 @@ def _load_dotenv(path):
                 os.environ[k] = v
 
 
-_load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
+_load_dotenv(str(ROOT / ".env"))
 SERVICE_KEY = os.environ.get("KOSHA_SERVICE_KEY")
 if SERVICE_KEY and "%" in SERVICE_KEY:
     # data.go.kr이 발급하는 "URL Encoding" 버전 키 대응: 이미 %XX 인코딩된 상태이므로

@@ -47,7 +47,7 @@ Registry 237종        CORE 5축 선정 기준을 통과해 등록한 물질
 > 매트릭스는 "이미 결정된 판정값"으로 LLM에 주어지지만, LLM은 그 판정을 재판단하지
 > 않고 실제 MSDS §2/§10 근거로 **설명**만 한다 — 판정과 설명의 근거를 분리해서,
 > 설명이 근거를 벗어나면(hallucination) 그 자체로 실패로 잡는다. 착수일부터 한 번도
-> 흔들리지 않은 규칙. 상세: [`archive/superseded_docs/decisions.md`](archive/superseded_docs/decisions.md) §0.3
+> 흔들리지 않은 규칙. 상세: [`docs/PROJECT_LOG.md`](docs/PROJECT_LOG.md)
 
 ---
 
@@ -220,7 +220,6 @@ Hit@10이 0.979로 높은데도 **두 물질의 근거를 모두 확보한 비�
 | [`docs/FILE_GUIDE.md`](docs/FILE_GUIDE.md) | 각 파일은 정확히 무엇을 하는가? |
 | [`docs/HANDOFF.md`](docs/HANDOFF.md) | 지금 상태 그대로 이어받으려면? |
 | [`docs/PROJECT_LOG.md`](docs/PROJECT_LOG.md) | 어떻게 발전했는가? |
-| [`archive/`](archive/) | 폐기·기각 파일과 그 사유(분야별 정리, 원본 상세 문서 포함) |
 
 ---
 
@@ -230,9 +229,9 @@ Hit@10이 0.979로 높은데도 **두 물질의 근거를 모두 확보한 비�
 |---|---|---|
 | 데이터 | KOSHA MSDS Open API, CAMEO 68그룹(CAS → PubChem CID → CAMEO 분류) | 화학 도메인 원천 |
 | 저장 | SQLite (`data/reactivity_reference.db`) | 관계형 진실원본 |
-| 임베딩 | `dragonkue/BGE-m3-ko` | 한국어 특화, 사용자 지정 |
-| 검색 | FAISS(dense) + BM25(kiwipiepy) + RRF 융합 + §10 boilerplate penalty | 하이브리드 |
-| LLM | Upstage `solar-pro3`(reasoning_effort=high) | Generation + Judge 공용, OpenAI 호환 API |
+| 임베딩 | `dragonkue/BGE-m3-ko` | 한국어 특화(선택 검색 계층) |
+| 검색 | FAISS(dense) + BM25(kiwipiepy) + RRF 융합 + §10 boilerplate penalty | 하이브리드(자유 질의 확장용) |
+| LLM | Upstage `solar-pro3` (`reasoning_effort=high`, `cameo_service_v7`) | Generation + Judge 공용, OpenAI 호환 API |
 | 평가 | 자체 rule+LLM Judge(faithful/predicted_verdict/substance_confused) | RAGAS는 파일럿 후 자체 채점기로 대체 |
 
 ---
@@ -240,23 +239,35 @@ Hit@10이 0.979로 높은데도 **두 물질의 근거를 모두 확보한 비�
 ## 디렉터리 구조
 
 ```
-MSDS/
-├─ README.md              # 이 문서
-├─ docs/                  # 표준 문서 9종(위 표)
-├─ src/                   # 재사용 핵심 모듈 (llm/retrieval/pipeline/eval_generation/
-│                          # cameo_group_lookup/compatibility_engine)
-├─ scripts/               # 실행 스크립트 24종 — 파이프라인 순서대로 폴더가 나뉜다
-│   ├─ 1_collect/         #   KOSHA MSDS 수집
-│   ├─ 2_registry/        #   물질 선정 · CAMEO 매핑 · 서비스 계약 감사
-│   ├─ 3_corpus/          #   DB 시드 · 코퍼스 정의 · 임베딩 인덱스
-│   ├─ 4_retrieval/       #   평가셋 · 검색 평가 · 입력 고정
-│   ├─ 5_generation/      #   프롬프트 정의 · 전수 생성
-│   └─ 6_eval/            #   채점 · 요약 · 리포트
-├─ tests/                 # 자가검증 4종 (pipeline/collector/evalset/run_cameo 재개)
-├─ app/                   # Streamlit 조회·판정 UI
-├─ data/                  # DB·평가셋·선정 기준 CSV (+ 미추적 캐시 chunks/ index/)
-├─ results/               # 최종 결과만 12개 — 무엇이 어느 수치의 근거인지는 results/README.md
-└─ archive/               # 대체·폐기된 파일과 사유(폴더마다 NOTES.md)
+SMART_MSDS/
+├─ README.md                 # 이 문서
+├─ pyproject.toml            # 프로젝트 메타데이터 · pytest · ruff 설정
+├─ requirements.txt          # 런타임 의존성 (UI · Export · Retrieval)
+├─ requirements-dev.txt      # 테스트 · 린트 의존성 (pytest · ruff)
+├─ .github/workflows/ci.yml  # GitHub Actions CI (ruff + pytest)
+├─ docs/                     # 설계·데이터·평가 문서
+├─ src/                      # 재사용 핵심 모듈
+│   ├─ compatibility_engine.py   # CAMEO 68그룹 양립성 판정 엔진
+│   ├─ cameo_group_lookup.py     # CAS -> CAMEO 그룹 조회 및 컨텍스트 포맷
+│   ├─ prompts_v7.py             # 벤치마크 검증된 cameo_service_v7 / v8b 프롬프트 단일 출처
+│   ├─ report_generator.py       # CAS 직접조회 · 배치 판정 · v7 리포트 생성 · XSS 이스케이프
+│   ├─ export_report.py          # DOCX / PDF 내보내기 (선택 의존성 graceful fallback)
+│   ├─ llm.py                    # Upstage Solar API 클라이언트 (HTTP/네트워크/타임아웃 재시도)
+│   ├─ retrieval.py              # Hybrid 검색 계층 (FAISS + BM25 + RRF)
+│   ├─ pipeline.py               # KOSHA MSDS 정규화·청킹 파이프라인
+│   ├─ eval_generation.py        # 규칙 + LLM Judge 채점기
+│   └─ kr_glossary.py            # CAMEO 68그룹·위험코드·가스 한글 사전
+├─ scripts/                  # 파이프라인 단계별 CLI 스크립트 (전 스크립트 --help 지원)
+│   ├─ 1_collect/            #   KOSHA MSDS 수집
+│   ├─ 2_registry/           #   물질 선정 · CAMEO 매핑 · 서비스 계약 감사
+│   ├─ 3_corpus/             #   DB 시드 · 코퍼스 정의 · 임베딩 인덱스
+│   ├─ 4_retrieval/          #   평가셋 · 검색 평가 · 입력 고정
+│   ├─ 5_generation/         #   파일럿 · 전수 생성
+│   └─ 6_eval/               #   채점 · 요약 · 리포트
+├─ tests/                    # 단위·회귀 테스트 스위트 (pytest)
+├─ app/                      # Streamlit 조회·판정 UI (cameo_service_v7 통합 경로)
+├─ data/                     # SQLite DB · 평가셋 · 선정 기준 CSV
+└─ results/                  # 최종 벤치마크 결과 (results/README.md 참고)
 ```
 
 전체 파일 목록과 역할은 [`docs/FILE_GUIDE.md`](docs/FILE_GUIDE.md),
@@ -264,17 +275,31 @@ MSDS/
 
 ---
 
-## 실행
+## 설치 및 실행
 
 ```bash
-# 1) .env에 UPSTAGE_API_KEY 설정 후 연결 확인
+# 1) 의존성 설치 (Python 3.10+ 권장, CI는 Python 3.12 기준)
+pip install -r requirements.txt
+
+# 2) 환경변수 설정 (.env.example 복사 후 UPSTAGE_API_KEY 입력)
+cp .env.example .env
+
+# 3) LLM 연결 확인
 python src/llm.py --check
 
-# 2) 앱 실행 (물질 선택 -> CAMEO 판정 -> MSDS 근거 직접조회 -> LLM 설명)
+# 4) 앱 실행 (물질 선택 -> CAMEO 판정 -> CAS 직접 DB 조회 -> cameo_service_v7 설명)
 streamlit run app/streamlit_app.py
 
-# 2-b) LLM 없이 앱 경로 자가검증
+# 4-b) LLM 없이 앱 경로 자가검증
 python app/streamlit_app.py --check
+```
+
+개발/테스트 실행:
+
+```bash
+pip install -r requirements-dev.txt
+ruff check src app tests
+pytest -v
 ```
 
 지표를 다시 내려면:
@@ -291,7 +316,7 @@ python scripts/5_generation/run_cameo_full.py --context pair --format schema --t
 python scripts/6_eval/summarize_cameo_full.py --gen results/generation_cameo_full_pair_v8b.jsonl --eval results/eval_cameo_full_pair_v8b.jsonl
 ```
 
-앱이 쓰는 자유 텍스트 경로(v7)로 재실행하려면 `--format text --tag v7`로 바꾼다.
+앱이 쓰는 벤치마크 검증 자유 텍스트 경로(`cameo_service_v7`)로 재실행하려면 `--format text --tag v7`로 바꾼다.
 어떤 수치가 어느 파일에서 나오는지는 [`results/README.md`](results/README.md)가 단일 출처다.
 
 ---
@@ -305,9 +330,9 @@ python scripts/6_eval/summarize_cameo_full.py --gen results/generation_cameo_ful
 - [x] CAMEO 68그룹 · 양립성 매트릭스 2,278쌍
 - [x] RAG 검색 계층 — hybrid + 질의 분해, Recall@10 **0.9888** / Hit@10 **1.0000**
       (service 코퍼스 173종, 2,240질의, evidence 기준)
-- [x] Generation 계층 — CAMEO 판정 + MSDS 근거 설명, 정답률(judge 재분류) **94.0%**(v7) /
-      **92.9%**(v8b), faithful 97.5% / 92.9% (2,240건 전수, 실패 0건)
-- [x] N종(3종 이상) 물질 조합 판정(`judge_combination_by_cas`/`full_report`)
+- [x] Generation 계층 — CAMEO 판정 + MSDS 근거 설명(`cameo_service_v7`), 정답률(judge 재분류)
+      **94.0%**(v7) / **92.9%**(v8b), faithful 97.5% / 92.9% (2,240건 전수, 실패 0건)
+- [x] N종(3종 이상) 물질 조합 판정(`judge_combination_by_cas`/`full_report`) + Streamlit 앱 v7 통합
 - [x] 자체 Judge 채점 파이프라인(rule + LLM, faithful/predicted_verdict/substance_confused)
 
 **미완성 (감추지 않고 그대로 남김)**
@@ -324,7 +349,7 @@ python scripts/6_eval/summarize_cameo_full.py --gen results/generation_cameo_ful
 - [ ] Reranker 미실행 — 질의 분해만으로 Hit@10 1.0000이 돼 보류
 - [ ] 원본 리스트 전체의 안전성 재검증 미완
 - [ ] RAGAS 기반 지표는 파일럿 후 중단, 자체 Judge로 대체된 채 재개 안 함
-      (사유: [`archive/generation_experiments/NOTES.md`](archive/generation_experiments/NOTES.md))
+      (사유: [`docs/PROJECT_LOG.md`](docs/PROJECT_LOG.md))
 
 상세는 [`docs/HANDOFF.md`](docs/HANDOFF.md).
 

@@ -18,9 +18,12 @@ Stage 3: 화학물질 쌍 양립성 판정 엔진 (CAMEO 68그룹 매트릭스 �
 """
 
 import itertools
+import logging
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 DISCLAIMER = (
     "본 판정은 CAMEO 68그룹 반응성 매트릭스 대조 결과이며 [참고자료] 등급입니다. "
@@ -179,6 +182,12 @@ class CompatibilityEngine:
         self.con = sqlite3.connect(db_path)
         self.con.row_factory = sqlite3.Row
 
+    def __enter__(self) -> "CompatibilityEngine":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
     def close(self):
         self.con.close()
 
@@ -329,53 +338,59 @@ class CompatibilityEngine:
 if __name__ == "__main__":
     import sys
     from pathlib import Path
+
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     default_db = Path(__file__).resolve().parent.parent / "data" / "reactivity_reference.db"
     db_path = sys.argv[1] if len(sys.argv) > 1 else str(default_db)
-    eng = CompatibilityEngine(db_path)
+    with CompatibilityEngine(db_path) as eng:
+        logger.info("=== 테스트 1: 그룹 레벨 직접 판정 (데이터 완비 영역) ===")
+        r = eng.judge_group_pair(50, 57)
+        logger.info(
+            "%s x %s -> %s | %s | hazard=%s | gas=%s",
+            r.group_a_name,
+            r.group_b_name,
+            r.category,
+            r.description,
+            r.hazard_codes,
+            r.gas_products,
+        )
 
-    print("=== 테스트 1: 그룹 레벨 직접 판정 (데이터 완비 영역) ===")
-    r = eng.judge_group_pair(50, 57)
-    print(f"{r.group_a_name} x {r.group_b_name} -> {r.category} | {r.description} "
-          f"| hazard={r.hazard_codes} | gas={r.gas_products}")
+        logger.info("\n=== 테스트 2: CAS 기반 판정 - 매핑 있는 케이스 (황산 x 황산) ===")
+        v = eng.judge_pair_by_cas("7664-93-9", "7664-93-9")
+        logger.info("%s vs %s -> %s (grade=%s)", v.query_a, v.query_b, v.category, v.evidence_grade)
+        logger.info("reasons: %s", v.reasons)
+        logger.info("abstain_notes: %s", v.abstain_notes)
 
-    print("\n=== 테스트 2: CAS 기반 판정 - 매핑 있는 케이스 (황산 x 황산) ===")
-    v = eng.judge_pair_by_cas("7664-93-9", "7664-93-9")
-    print(f"{v.query_a} vs {v.query_b} -> {v.category} (grade={v.evidence_grade})")
-    print("reasons:", v.reasons)
-    print("abstain_notes:", v.abstain_notes)
+        logger.info("\n=== 테스트 3: CAS 기반 판정 - 매핑 없는 케이스 (아세톤, 미등록 CAS) ===")
+        v = eng.judge_pair_by_cas("67-64-1", "7664-93-9")
+        logger.info("%s vs %s -> %s", v.query_a, v.query_b, v.category)
+        logger.info("abstain_notes: %s", v.abstain_notes)
+        logger.info("disclaimer: %s", v.disclaimer)
 
-    print("\n=== 테스트 3: CAS 기반 판정 - 매핑 없는 케이스 (아세톤, 미등록 CAS) ===")
-    v = eng.judge_pair_by_cas("67-64-1", "7664-93-9")
-    print(f"{v.query_a} vs {v.query_b} -> {v.category}")
-    print("abstain_notes:", v.abstain_notes)
-    print("disclaimer:", v.disclaimer)
+        logger.info("\n=== 테스트 4: N종 조합 - 중복 CAS는 1개로 축약, 미만2종이면 에러 ===")
+        try:
+            eng.judge_combination_by_cas(["7664-93-9", "7664-93-9"])
+            raise AssertionError("중복 제거 후 1종만 남으면 ValueError 나야 함")
+        except ValueError:
+            logger.info("OK: 중복 제거 후 1종 -> ValueError")
 
-    print("\n=== 테스트 4: N종 조합 - 중복 CAS는 1개로 축약, 미만2종이면 에러 ===")
-    try:
-        eng.judge_combination_by_cas(["7664-93-9", "7664-93-9"])
-        raise AssertionError("중복 제거 후 1종만 남으면 ValueError 나야 함")
-    except ValueError:
-        print("OK: 중복 제거 후 1종 -> ValueError")
+        logger.info("\n=== 테스트 5: N종 조합 (3개 입력, 아세톤 중복 1개 섞임 -> 중복 제거) ===")
+        cv = eng.judge_combination_by_cas(["7664-93-9", "67-64-1", "67-64-1"])
+        assert cv.inputs == ["67-64-1", "7664-93-9"], "중복 제거 후 2종이어야 함"
+        assert len(cv.pair_verdicts) == 1, "2종이면 쌍은 C(2,2)=1개"
+        assert cv.category == "Incompatible", "황산 x 아세톤은 Incompatible (테스트3과 동일 쌍)"
+        logger.info("%s", cv.pretty())
 
-    print("\n=== 테스트 5: N종 조합 (3개 입력, 아세톤 중복 1개 섞임 -> 중복 제거) ===")
-    cv = eng.judge_combination_by_cas(["7664-93-9", "67-64-1", "67-64-1"])
-    assert cv.inputs == ["67-64-1", "7664-93-9"], "중복 제거 후 2종이어야 함"
-    assert len(cv.pair_verdicts) == 1, "2종이면 쌍은 C(2,2)=1개"
-    assert cv.category == "Incompatible", "황산 x 아세톤은 Incompatible (테스트3과 동일 쌍)"
-    print(cv.pretty())
+        logger.info("\n=== 테스트 6: N종 조합 (3개 입력, 미등록 CAS 하나 섞임 -> Abstain 전파) ===")
+        cv2 = eng.judge_combination_by_cas(["7664-93-9", "67-64-1", "0000-00-0"])
+        assert len(cv2.pair_verdicts) == 3, "3종이면 쌍은 C(3,2)=3개"
+        assert cv2.category == "Incompatible", "다른 쌍이 Incompatible이면 Abstain보다 우선"
+        assert cv2.abstain_notes, "미등록 CAS로 인한 abstain_notes는 결과에 살아있어야 함(침묵 금지)"
+        logger.info("%s", cv2.pretty())
 
-    print("\n=== 테스트 6: N종 조합 (3개 입력, 미등록 CAS 하나 섞임 -> Abstain 전파) ===")
-    cv2 = eng.judge_combination_by_cas(["7664-93-9", "67-64-1", "0000-00-0"])
-    assert len(cv2.pair_verdicts) == 3, "3종이면 쌍은 C(3,2)=3개"
-    assert cv2.category == "Incompatible", "다른 쌍이 Incompatible이면 Abstain보다 우선"
-    assert cv2.abstain_notes, "미등록 CAS로 인한 abstain_notes는 결과에 살아있어야 함(침묵 금지)"
-    print(cv2.pretty())
-
-    print("\n=== 테스트 7: N종 조합 실물 3종 (황산/아세톤/과산화수소) - 전체 리포트 ===")
-    cv3 = eng.judge_combination_by_cas(["7664-93-9", "67-64-1", "7722-84-1"])
-    assert len(cv3.pair_verdicts) == 3, "3종이면 쌍은 3개"
-    assert len(cv3.profiles) == 3, "입력 3종이면 프로필도 3개"
-    assert all(p.mapped for p in cv3.profiles), "이 3종은 전부 DB 매핑 있음"
-    print(cv3.full_report())
-
-    eng.close()
+        logger.info("\n=== 테스트 7: N종 조합 실물 3종 (황산/아세톤/과산화수소) - 전체 리포트 ===")
+        cv3 = eng.judge_combination_by_cas(["7664-93-9", "67-64-1", "7722-84-1"])
+        assert len(cv3.pair_verdicts) == 3, "3종이면 쌍은 3개"
+        assert len(cv3.profiles) == 3, "입력 3종이면 프로필도 3개"
+        assert all(p.mapped for p in cv3.profiles), "이 3종은 전부 DB 매핑 있음"
+        logger.info("%s", cv3.full_report())

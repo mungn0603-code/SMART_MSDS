@@ -26,10 +26,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import re
+import sqlite3
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -315,12 +320,13 @@ def already_done(path: Path) -> set[str]:
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=None)
     args = ap.parse_args()
 
     if not GEN_PATH.exists():
-        raise SystemExit(f"{GEN_PATH} 없음. generate_baseline.py 먼저 실행할 것.")
+        raise SystemExit(f"{GEN_PATH} 없음. scripts/5_generation/generate_baseline.py 먼저 실행할 것.")
     with GEN_PATH.open(encoding="utf-8") as f:
         rows = [json.loads(line) for line in f if line.strip()]
     rows = [r for r in rows if r.get("error") is None]  # 생성 실패 건은 채점 대상 아님
@@ -329,62 +335,57 @@ def main() -> None:
     todo = [r for r in rows if r["query_id"] not in done]
     if args.n is not None:
         todo = todo[: args.n]
-    print(f"채점 대상 {len(rows)}건, 완료 {len(done)}건, 이번 실행 {len(todo)}건")
-
-    import sqlite3
-
-    con = sqlite3.connect(ROOT / "data" / "reactivity_reference.db")
-    cur = con.cursor()
+    logger.info("채점 대상 %d건, 완료 %d건, 이번 실행 %d건", len(rows), len(done), len(todo))
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    out_f = OUT_PATH.open("a", encoding="utf-8")
+    with closing(sqlite3.connect(ROOT / "data" / "reactivity_reference.db")) as con, OUT_PATH.open(
+        "a", encoding="utf-8"
+    ) as out_f:
+        cur = con.cursor()
+        for i, r in enumerate(todo):
+            rb = rule_based(r)
 
-    for i, r in enumerate(todo):
-        rb = rule_based(r)
+            context_ids = r.get("context_ids", [])
+            if context_ids:
+                q = "select chunk_id, text from rag_chunks where chunk_id in ({})".format(
+                    ",".join("?" * len(context_ids))
+                )
+                contexts_by_id = dict(cur.execute(q, context_ids).fetchall())
+            else:
+                contexts_by_id = {}
 
-        context_ids = r.get("context_ids", [])
-        if context_ids:
-            q = "select chunk_id, text from rag_chunks where chunk_id in ({})".format(
-                ",".join("?" * len(context_ids))
-            )
-            contexts_by_id = dict(cur.execute(q, context_ids).fetchall())
-        else:
-            contexts_by_id = {}
+            t0 = time.perf_counter()
+            try:
+                jr = judge(r, contexts_by_id)
+                error = None
+            except Exception as e:  # noqa: BLE001
+                jr = {"predicted_verdict": None, "faithful": None, "unsupported_claims": None}
+                error = f"{type(e).__name__}: {str(e)[:300]}"
+            latency = round(time.perf_counter() - t0, 3)
 
-        t0 = time.perf_counter()
-        try:
-            jr = judge(r, contexts_by_id)
-            error = None
-        except Exception as e:  # noqa: BLE001
-            jr = {"predicted_verdict": None, "faithful": None, "unsupported_claims": None}
-            error = f"{type(e).__name__}: {str(e)[:300]}"
-        latency = round(time.perf_counter() - t0, 3)
+            matrix_verdict = r.get("matrix_verdict")
+            pv = jr["predicted_verdict"]
+            abstained = pv == "Abstain" if pv is not None else rb["abstained_lexical"]
+            answer_correct = None if pv in (None, "Abstain") else (pv == matrix_verdict)
 
-        matrix_verdict = r.get("matrix_verdict")
-        pv = jr["predicted_verdict"]
-        abstained = pv == "Abstain" if pv is not None else rb["abstained_lexical"]
-        answer_correct = None if pv in (None, "Abstain") else (pv == matrix_verdict)
+            rec = {
+                "query_id": r["query_id"],
+                "matrix_verdict": matrix_verdict,
+                "retrieval_status": r.get("retrieval_status"),
+                **rb,
+                **jr,
+                "abstained": abstained,
+                "abstention_bucket": abstention_bucket(abstained, r.get("retrieval_status")),
+                "answer_correct": answer_correct,
+                "judge_latency_sec": latency,
+                "judge_error": error,
+            }
+            out_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            out_f.flush()
+            status = "실패" if error else "완료"
+            logger.info("[%d/%d] %s %s (%ss)", i + 1, len(todo), r["query_id"], status, latency)
 
-        rec = {
-            "query_id": r["query_id"],
-            "matrix_verdict": matrix_verdict,
-            "retrieval_status": r.get("retrieval_status"),
-            **rb,
-            **jr,
-            "abstained": abstained,
-            "abstention_bucket": abstention_bucket(abstained, r.get("retrieval_status")),
-            "answer_correct": answer_correct,
-            "judge_latency_sec": latency,
-            "judge_error": error,
-        }
-        out_f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        out_f.flush()
-        status = "실패" if error else "완료"
-        print(f"[{i + 1}/{len(todo)}] {r['query_id']} {status} ({latency}s)", flush=True)
-
-    out_f.close()
-    con.close()
-    print(f"저장: {OUT_PATH}")
+    logger.info("저장: %s", OUT_PATH)
 
 
 if __name__ == "__main__":

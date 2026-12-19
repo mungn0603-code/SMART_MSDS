@@ -23,11 +23,15 @@ from __future__ import annotations
 
 import argparse
 import csv
+import logging
 import re
 import sqlite3
 import unicodedata
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 PIPELINE_VERSION = "stage4-v2-chunk-1"
 SOURCE = "KOSHA_MSDS"
@@ -240,11 +244,16 @@ def build_chunks(
         )
 
     if skipped_no_ref:
-        print(f"[경고] chemicals 테이블에 없어 청킹 제외된 고아 CAS {len(skipped_no_ref)}건: "
-              f"{sorted(skipped_no_ref)}")
+        logger.warning(
+            "[경고] chemicals 테이블에 없어 청킹 제외된 고아 CAS %d건: %s",
+            len(skipped_no_ref),
+            sorted(skipped_no_ref),
+        )
     if target_cas is not None and skipped_not_target:
-        print(f"[정보] --target-csv 대상 아니라 제외된 CAS {len(skipped_not_target)}건 "
-              f"(msds_sections엔 있으나 이번 rebuild 범위 밖)")
+        logger.info(
+            "[정보] --target-csv 대상 아니라 제외된 CAS %d건 (msds_sections엔 있으나 이번 rebuild 범위 밖)",
+            len(skipped_not_target),
+        )
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     chunks: list[dict] = []
@@ -395,42 +404,54 @@ def write_markdown(chunks: list[dict]) -> None:
 def report(chunks: list[dict]) -> None:
     import collections
 
-    print(f"총 청크: {len(chunks)}")
+    logger.info("총 청크: %d", len(chunks))
     for gran in sorted({c["granularity"] for c in chunks}):
         sub = [c for c in chunks if c["granularity"] == gran]
         lens = sorted(c["n_chars"] for c in sub)
-        print(f"\n[{gran}] n={len(sub)}  물질={len({c['cas_number'] for c in sub})}")
-        print(f"  길이 min={lens[0]} p50={lens[len(lens)//2]} p90={lens[int(len(lens)*.9)]} max={lens[-1]}")
-        print(f"  분할발생(::p) = {sum(1 for c in sub if '::p' in c['chunk_id'])}")
-        print(f"  근거등급 {dict(collections.Counter(c['evidence_grade'] for c in sub))}")
-        print(f"  abstain=1 {sum(c['abstain'] for c in sub)}")
-        print(f"  섹션분포 {dict(sorted(collections.Counter(c['section'] for c in sub).items()))}")
+        logger.info("\n[%s] n=%d  물질=%d", gran, len(sub), len({c["cas_number"] for c in sub}))
+        logger.info(
+            "  길이 min=%d p50=%d p90=%d max=%d",
+            lens[0],
+            lens[len(lens) // 2],
+            lens[int(len(lens) * 0.9)],
+            lens[-1],
+        )
+        logger.info("  분할발생(::p) = %d", sum(1 for c in sub if "::p" in c["chunk_id"]))
+        logger.info("  근거등급 %s", dict(collections.Counter(c["evidence_grade"] for c in sub)))
+        logger.info("  abstain=1 %d", sum(c["abstain"] for c in sub))
+        logger.info("  섹션분포 %s", dict(sorted(collections.Counter(c["section"] for c in sub).items())))
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-markdown", action="store_true", help="마크다운 파일 생성 생략")
-    ap.add_argument("--target-csv", default=None,
-                     help="이 CSV(cas_number 컬럼)에 있는 물질만 청킹. 생략 시 기존 동작"
-                          "(msds_sections 전체) 그대로 — PHASE 5: 426/259 두 코퍼스 분리 rebuild용. "
-                          "부분 실행 시 --no-markdown을 함께 줄 것(write_markdown이 기존 .md를 전부 지운다)")
-    ap.add_argument("--version", default=PIPELINE_VERSION,
-                     help="rag_chunks.version 태그. 코퍼스별로 다르게 줘야 서로 안 겹침")
+    ap.add_argument(
+        "--target-csv",
+        default=None,
+        help="이 CSV(cas_number 컬럼)에 있는 물질만 청킹. 생략 시 기존 동작"
+        "(msds_sections 전체) 그대로 — PHASE 5: 426/259 두 코퍼스 분리 rebuild용. "
+        "부분 실행 시 --no-markdown을 함께 줄 것(write_markdown이 기존 .md를 전부 지운다)",
+    )
+    ap.add_argument(
+        "--version",
+        default=PIPELINE_VERSION,
+        help="rag_chunks.version 태그. 코퍼스별로 다르게 줘야 서로 안 겹침",
+    )
     args = ap.parse_args()
 
     target_cas = load_target_cas(args.target_csv)
 
-    con = sqlite3.connect(DB_PATH)
-    ref = load_reference(con)
-    chunks = build_chunks(con, ref, target_cas=target_cas, version=args.version)
-    persist(con, chunks, version=args.version)
-    if not args.no_markdown:
-        write_markdown(chunks)
-    con.close()
+    with closing(sqlite3.connect(DB_PATH)) as con:
+        ref = load_reference(con)
+        chunks = build_chunks(con, ref, target_cas=target_cas, version=args.version)
+        persist(con, chunks, version=args.version)
+        if not args.no_markdown:
+            write_markdown(chunks)
     report(chunks)
-    print(f"\nversion: {args.version}")
-    print(f"DB: {DB_PATH} (rag_chunks)")
-    print(f"MD: {CHUNK_DIR}")
+    logger.info("\nversion: %s", args.version)
+    logger.info("DB: %s (rag_chunks)", DB_PATH)
+    logger.info("MD: %s", CHUNK_DIR)
 
 
 if __name__ == "__main__":

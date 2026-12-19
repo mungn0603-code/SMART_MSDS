@@ -9,130 +9,48 @@ run_v2_pilot.py 것을 재사용한다.
 13건 혼합 샘플(물질 혼동 4 / 개별위험→상호반응 비약 4 / 정상 Compatible 3 / 정상
 Caution·Incompatible 2)에 대해서만 실행한다.
 
-  python 04_rag_agent/run_cameo_context_pilot.py
+  python scripts/5_generation/run_cameo_context_pilot.py
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import re
 import sqlite3
 import sys
 import time
 from pathlib import Path
-
-# 2026-08-29: solar-pro3 는 "판정:" 대신 마크다운 볼드 헤더 다음 줄에 판정어를 쓰는 일이
-# 많다. 종전 정규식은 콜론을 요구해 2,240건 중 150건을 놓쳤다(판정 자체는 정확히 명시됨).
-# 콜론/볼드/줄바꿈을 모두 허용하도록 넓혔다 — 둘 다 매칭되는 건에서 결과가 달라지는
-# 사례는 0건이라 해석 변경이 아니라 순수 recall 개선이다(93.3% -> 99.8%).
-VERDICT_LINE_RE = re.compile(r"판정\**\s*[:：]?\s*\**\s*(Compatible|Caution|Incompatible)", re.IGNORECASE)
-
-
-def parse_stated_verdict(answer: str) -> str | None:
-    m = VERDICT_LINE_RE.search(answer or "")
-    return m.group(1) if m else None
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "src"))
 
-import llm as L  # noqa: E402
 import generate_baseline as GB  # noqa: E402
-import eval_generation as EV  # noqa: E402
+
 import cameo_group_lookup as CL  # noqa: E402
+import eval_generation as EV  # noqa: E402
+import llm as L  # noqa: E402
 from eval_generation import substance_confused  # noqa: E402
+from prompts_v7 import (  # noqa: E402, F401
+    ABSTAIN_SENTENCE,
+    PAIR_SCHEMA,
+    PROMPT_VERSION,
+    RESPONSE_FORMAT,
+    SCHEMA_PROMPT,
+    SCHEMA_PROMPT_VERSION,
+    SYSTEM_PROMPT,
+    VERDICT_LINE_RE,
+    build_prompt,
+    build_schema_prompt,
+    parse_stated_verdict,
+    render_answer,
+    render_conclusion,
+)
 
 FROZEN_PATH = ROOT / "results" / "frozen_retrieval_top10.jsonl"
 GEN_OUT = ROOT / "results" / "generation_cameo_pilot_v4.jsonl"
 EVAL_OUT = ROOT / "results" / "eval_cameo_pilot_v4.jsonl"
-
-PROMPT_VERSION = "cameo_service_v7"  # v6 + 판정별 결론 문장 · 위험 표현 강도 보존
-
-# v3(과장 금지 위주, CATEGORY_REASON 뭉뚱그린 정보만 제공)까지는 파일럿 실행 전.
-# v4는 사용자가 직접 작성한 프롬프트로 전략이 다르다 — 정보를 숨기는 대신
-# cameo_group_lookup.format_context(..., detailed=True)로 CAMEO의 실제 hazard
-# code/gas product/reason 원문을 그대로 노출하되, "번역만 허용, 의미 강화 금지"라는
-# 명시적 변환 규칙(예: "Generates heat" -> "열을 발생시킬 수 있음", 폭발로 확대 금지)으로
-# 과장을 막는다. 길이는 사용자가 "너무 오래 걸리면 요약 가능"이라고 명시해 핵심 규칙만
-# 남기고 8항목 최종검증 체크리스트는 짧게 축약했다.
-# v5 변경: v4 전수실행(2,142건) 결과 faithful 90.5%(203건 unfaithful)까지 확인됨.
-# 잔여 203건을 표본 확인한 결과 전부 같은 패턴 — CAMEO reason은 두 물질이 속한
-# "반응성 그룹" 간의 분류적 위험 특성인데, 답변이 이를 "두 물질이 실제로/확인된 반응을
-# 일으킨다"처럼 이 특정 쌍에서 관찰된 사실인 양 확언함(예: "두 물질이 실제로 반응하여
-# 수소 불화수소 가스를 발생시킨다는 구체적 근거가 없음"). 규칙3에 이 구분을 명시한다.
-SYSTEM_PROMPT = (
-    "당신은 화학물질 안전정보를 설명하는 시스템이다.\n"
-    "입력으로 제공되는 CAMEO 판정·위험정보와 각 물질의 MSDS 정보를 바탕으로 두 물질\n"
-    "조합이 왜 해당 판정을 받았는지 한국어로 설명하라. 핵심은 화학적으로 그럴듯한 설명을\n"
-    "새로 만드는 것이 아니라, 제공된 근거를 정확하게 해석해 전달하는 것이다.\n"
-    "\n"
-    "[1. 판정] 입력된 CAMEO 판정(Compatible/Caution/Incompatible)을 그대로 사용한다.\n"
-    "재계산·변경하지 않는다. 두 물질의 개별 MSDS 위험정보만으로 판정을 재추론하지 않는다.\n"
-    "\n"
-    "[2. 위험 이유 설명 — 가장 중요] CAMEO의 reason/hazard code/gas products를 적극\n"
-    "활용해 설명한다. 자연스러운 한국어로 옮기는 것은 허용하되 원본보다 강한 의미로\n"
-    "확대하지 않는다.\n"
-    "예: \"Generates heat\" -> 허용: \"열을 발생시킬 수 있어 주의가 필요합니다.\"\n"
-    "    금지: \"격렬한 발열로 화재나 폭발이 발생할 수 있습니다.\"(입력에 없는 화재·폭발을 추가)\n"
-    "\n"
-    "[3. 화학적 추론 금지] 입력 context에 명시되지 않은 반응 메커니즘·반응식·생성물·\n"
-    "생성 가스·반응 속도·발열량·온도 조건·화재/폭발 가능성·독성 생성물·산화환원 등 구체적\n"
-    "반응 유형을 새로 추론하지 않는다. 특히 \"A는 산화성, B는 가연성이니 산화환원 반응으로\n"
-    "화재가 난다\"처럼 두 물질의 개별 위험정보를 쌍별 반응성의 증거로 쓰지 않는다.\n"
-    "\n"
-    "[3-1. 그룹 분류 vs 확인된 반응 — 반드시 구분] CAMEO reason은 두 물질이 속한\n"
-    "반응성 그룹끼리의 분류적 위험 특성이지, 이 두 특정 물질 사이에서 실제로 관찰·확인된\n"
-    "반응이 아니다. \"두 물질이 실제로 반응하여 ~가 발생한다\", \"접촉 시 ~반응이 확인된다\"처럼\n"
-    "단정적으로 서술하지 말고, CAMEO 분류에 근거한 것임을 표현에 남긴다.\n"
-    "나쁜 예: \"두 물질이 실제로 반응하여 수소 불화수소 가스를 발생시킵니다.\"\n"
-    "좋은 예: \"두 물질이 속한 반응성 그룹 조합은 CAMEO 분류상 가스 발생 위험이 있는 것으로\n"
-    "분류되어 있습니다.\"\n"
-    "\n"
-    "[4. MSDS 정보 사용] §2/§10 정보로 각 물질의 위험성·취급/보관 주의사항을 설명한다.\n"
-    "물질별 정보를 정확히 구분하고, MSDS에 없는 정보를 일반 화학지식으로 보완하지 않는다.\n"
-    "\n"
-    "[5. 근거 부족 시] CAMEO·MSDS에 구체적 반응 정보가 없으면 \"제공된 자료에는 두 물질\n"
-    "사이의 구체적인 반응 메커니즘이나 생성물에 대한 정보가 명시되어 있지 않습니다.\"라고\n"
-    "밝힌다. 단 CAMEO에 위험 이유가 명시돼 있다면 이 문구로 대체하지 말고 그 정보를 먼저\n"
-    "설명한다.\n"
-    "\n"
-    "[6. 물질 혼동 방지] CAS 번호와 물질명을 정확히 대응시키고, 두 물질의 MSDS 정보를\n"
-    "서로 바꾸거나 임의로 합쳐 새 사실을 만들지 않는다.\n"
-    "\n"
-    "[출력 형식]\n"
-    "판정:\n{입력된 CAMEO 판정을 그대로 출력}\n\n"
-    "위험 이유:\nCAMEO의 구체적 reason/hazard 정보를 근거로 1~3문장으로 설명.\n\n"
-    "물질별 근거:\n- {물질A}: 관련 MSDS 정보를 간결하게 설명\n- {물질B}: 관련 MSDS 정보를 간결하게 설명\n\n"
-    "취급 주의:\n제공된 정보 범위 안에서만 설명.\n\n"
-    "근거 한계:\n추가 반응 메커니즘·생성물 정보가 없다면 \"제공된 자료에는 해당 세부 정보가\n"
-    "명시되어 있지 않습니다.\"라고 명시.\n"
-    "\n"
-    "[판정별 결론 문장] 마지막 문단은 판정에 맞는 결론으로 맺는다.\n"
-    "- Compatible: \"제공된 자료 범위에서 함께 취급·보관 가능한 조합입니다.\"\n"
-    "- Caution: \"분리보관이 필수인 조합은 아니나, ...에서는 주의가 필요합니다.\" 형태로\n"
-    "  맺는다. 주의가 필요한 구체적 조건은 제공된 CAMEO/MSDS 근거에서 확인되는 경우에만\n"
-    "  적는다. 근거에 조건이 없으면 조건을 지어내지 말고 \"분리보관이 필수인 조합은 아니나\n"
-    "  취급 시 주의가 필요합니다.\"로 맺는다. 이 지시문의 문구를 답변에 그대로 옮기지 않는다.\n"
-    "- Incompatible: \"함께 취급·보관해서는 안 되는 조합입니다.\"\n"
-    "\n"
-    "[위험 표현의 강도 보존] CAMEO 위험코드의 may/can 등 가능성을 나타내는 표현은\n"
-    "\"~일 수 있다\" 등 동일한 수준의 가능성 표현으로 옮긴다. 가능성을 확정적 사실로\n"
-    "강화하거나, 원문에 없는 위험을 추가하지 않는다.\n"
-    "\n"
-    "사용한 근거:\n답변 맨 마지막 줄에, 위 설명에서 실제로 인용한 [MSDS 근거]의 번호만\n"
-    "대괄호 안에 나열한다. 형식은 정확히 다음과 같다.\n"
-    "[사용한 근거: 1, 4, 7]\n"
-    "번호 외의 문자(chunk_id·CAS 번호·물질명·섹션명)를 이 줄에 넣지 않는다.\n"
-    "MSDS 근거를 하나도 인용하지 않았다면 [사용한 근거: 없음] 이라고 적는다.\n"
-    "\n"
-    "최종 확인(출력 전 스스로 점검): 판정을 바꾸지 않았는가 / CAMEO 근거를 충분히 활용했는가\n"
-    "/ 원본보다 강한 표현을 추가하지 않았는가 / MSDS에 없는 사실을 추론하지 않았는가 /\n"
-    "두 물질 정보를 혼동하지 않았는가 / 개별 위험정보를 쌍별 반응성 근거로 쓰지 않았는가 /\n"
-    "그룹 분류를 이 특정 물질쌍에서 확인된 반응처럼 단정하지 않았는가.\n"
-    "\n"
-    "가장 중요한 원칙: 근거가 있으면 구체적으로 설명하고, 근거가 없으면 추론하지 않는다.\n"
-)
 
 # 물질 혼동 4 + 개별위험->상호반응 비약 4 + 정상 Compatible 3 + 정상 Caution/Incompatible 2
 TEST_IDS = [
@@ -155,109 +73,6 @@ TEST_IDS = [
 def load_jsonl(path: Path) -> list[dict]:
     with path.open(encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
-
-
-ABSTAIN_SENTENCE = EV.ABSTAIN_PHRASE + "."
-
-
-# ── structured output 계약 (2026-08-29) ──────────────────────────────────────
-# 자유 텍스트에서 판정줄·인용태그·결론문장을 정규식으로 긁던 것을 스키마로 고정한다.
-# 실측 근거: 결론 문장 준수율이 51~61%에 그쳤고(자유 텍스트), 누락 시 Caution 정답률이
-# 94.2% -> 75.4%로 떨어졌다. 결론 문장은 모델이 쓰지 않고 코드가 verdict 로 조립한다.
-#
-# Upstage 제약: strict=true / additionalProperties=false / 모든 필드 required /
-# 중첩 3단 / $ref 불가. (console.upstage.ai/docs/capabilities/structured-outputs)
-SCHEMA_PROMPT_VERSION = "cameo_service_v8b_schema"
-
-PAIR_SCHEMA = {
-    "type": "object",
-    "properties": {
-        # verdict 는 필드가 아니다. CAMEO 판정은 코드가 주입한다 —
-        # 모델에게 복사를 시키면 복사를 틀릴 기회를 준다(v8 에서 1.04% 뒤집힘,
-        # 그중 18/20 이 위험을 낮추는 방향. archive/2026-08-29_generation_prompt_history/_v8_verdict_regression/ 참고).
-        "hazard_basis": {"type": "string"},
-        "substance_a_note": {"type": "string"},
-        "substance_b_note": {"type": "string"},
-        "precaution": {"type": "string"},
-        "evidence_gap": {"type": "string"},
-        "cited": {"type": "array", "items": {"type": "integer"}},
-    },
-    "required": ["hazard_basis", "substance_a_note", "substance_b_note",
-                 "precaution", "evidence_gap", "cited"],
-    "additionalProperties": False,
-}
-RESPONSE_FORMAT = {"type": "json_schema",
-                   "json_schema": {"name": "pair_assessment", "strict": True,
-                                   "schema": PAIR_SCHEMA}}
-
-# v9(2026-08-29) 폐기 — archive/2026-08-29_generation_prompt_history/_v9_regression/FINDING.md.
-# 프롬프트를 독립시키고 강도 보존을 양방향으로 바꿨으나 사전 등록한 채택 기준을 통과하지
-# 못했다(600건 짝지은 비교: 전체 일치 87.2->86.5%, Caution 82.2->80.0%). 폐기된 v9 전문은
-# archive/2026-08-29_generation_prompt_history/_v9_regression/schema_prompt_v9.txt 에 있다.
-# 출력 형식 지시는 스키마가 대신하므로 프롬프트에서 잘라낸다.
-SCHEMA_PROMPT = SYSTEM_PROMPT[:SYSTEM_PROMPT.index("[출력 형식]")] + """[출력] 아래 JSON 스키마로만 답한다.
-판정과 결론 문장은 쓰지 않는다 — 둘 다 시스템이 CAMEO 판정으로 직접 채운다.
-설명 안에서 판정을 다시 말하거나 바꾸지 않는다.
-- hazard_basis: CAMEO reason/hazard 원문 근거로 1~3문장. may/can 은 "~일 수 있다"로
-  옮기고 확정적 사실로 강화하지 않는다. 판정어(Compatible/Caution/Incompatible)를
-  이 문장에 쓰지 않는다.
-- substance_a_note / substance_b_note: 각 물질의 MSDS 2/10절 근거. 두 물질을 섞지 않는다.
-- precaution: 주의가 필요한 조건을 한 구절로만 쓴다(30자 내외, 문장이 아니라 구).
-  "~할 때" 또는 "~시" 형태로 끝낸다. 예: "산과 접촉하거나 가열될 때".
-  제공된 근거에서 확인되는 경우에만 쓰고, 근거에 없으면 빈 문자열로 둔다.
-  조건을 지어내지 않는다. 취급 지침을 나열하지 않는다.
-- evidence_gap: 근거에 없는 내용. 없으면 빈 문자열.
-- cited: 실제로 인용한 [MSDS 근거] 번호 배열. 없으면 빈 배열.
-"""
-
-
-_CONCLUSION = {
-    "Compatible": "제공된 자료 범위에서 함께 취급·보관 가능한 조합입니다.",
-    "Incompatible": "함께 취급·보관해서는 안 되는 조합입니다.",
-    "Abstain": ABSTAIN_SENTENCE,
-}
-
-
-def build_schema_prompt(question: str, cameo_ctx: str, contexts: list[dict]) -> str:
-    """build_prompt 와 근거 블록은 동일하고 지시부만 스키마용으로 바꾼다."""
-    ev = "\n\n".join(f"[근거 {i + 1}] (chunk_id={c['chunk_id']})\n{c['text']}"
-                      for i, c in enumerate(contexts))
-    return f"{SCHEMA_PROMPT}\n\n{cameo_ctx}\n\n[MSDS 근거]\n{ev}\n\n[질문]\n{question}\n\n[답변]"
-
-
-def render_conclusion(verdict: str, precaution: str) -> str:
-    """결론 문장은 모델이 아니라 여기서 만든다 — 누락·오용이 구조적으로 불가능해진다."""
-    if verdict == "Caution":
-        p = (precaution or "").strip().rstrip(".")
-        return (f"분리보관이 필수인 조합은 아니나, {p} 주의가 필요합니다." if p
-                else "분리보관이 필수인 조합은 아니나 취급 시 주의가 필요합니다.")
-    return _CONCLUSION.get(verdict, _CONCLUSION["Abstain"])
-
-
-def render_answer(obj: dict, name_a: str, name_b: str, verdict: str) -> str:
-    """스키마 산출물을 기존 자유 텍스트와 같은 모양으로 조립한다.
-
-    judge·rule_based 는 이 텍스트를 그대로 채점하므로 지표 정의가 유지되고
-    v7 자유 텍스트 결과와 직접 비교할 수 있다.
-    """
-    cited = ", ".join(str(i) for i in obj.get("cited") or [])
-    parts = [
-        f"판정: {verdict}",
-        f"위험 이유: {obj['hazard_basis']}",
-        f"물질별 근거:\n- {name_a}: {obj['substance_a_note']}\n- {name_b}: {obj['substance_b_note']}",
-    ]
-    if (obj.get("precaution") or "").strip():
-        parts.append(f"취급 주의: {obj['precaution']}")
-    if (obj.get("evidence_gap") or "").strip():
-        parts.append(f"근거 한계: {obj['evidence_gap']}")
-    parts.append(f"결론: {render_conclusion(verdict, obj.get('precaution', ''))}")
-    parts.append(f"[사용한 근거: {cited or '없음'}]")
-    return "\n\n".join(parts)
-
-
-def build_prompt(question: str, cameo_ctx: str, contexts: list[dict]) -> str:
-    ev = "\n\n".join(f"[근거 {i + 1}] (chunk_id={c['chunk_id']})\n{c['text']}" for i, c in enumerate(contexts))
-    return f"{SYSTEM_PROMPT}\n\n{cameo_ctx}\n\n[MSDS 근거]\n{ev}\n\n[질문]\n{question}\n\n[답변]"
 
 
 def run_generation() -> None:
@@ -412,15 +227,23 @@ def report() -> None:
 
 
 def main() -> None:
-    if not GEN_OUT.exists():
-        run_generation()
-    else:
-        print(f"{GEN_OUT} 이미 존재 — 생성 건너뜀(다시 하려면 파일 삭제)")
-    if not EVAL_OUT.exists():
-        run_eval()
-    else:
-        print(f"{EVAL_OUT} 이미 존재 — 채점 건너뜀(다시 하려면 파일 삭제)")
-    report()
+    ap = argparse.ArgumentParser(description="13건 CAMEO+MSDS 생성/채점 파일럿 실행")
+    ap.add_argument("--stage", choices=["gen", "eval", "report", "all"], default="all")
+    ap.add_argument("--force", action="store_true", help="기존 산출물이 있어도 재생성/재채점")
+    args = ap.parse_args()
+
+    if args.stage in ("gen", "all"):
+        if args.force or not GEN_OUT.exists():
+            run_generation()
+        else:
+            print(f"{GEN_OUT} 이미 존재 — 생성 건너뜀(--force로 재생성 가능)")
+    if args.stage in ("eval", "all"):
+        if args.force or not EVAL_OUT.exists():
+            run_eval()
+        else:
+            print(f"{EVAL_OUT} 이미 존재 — 채점 건너뜀(--force로 재채점 가능)")
+    if args.stage in ("report", "all"):
+        report()
 
 
 if __name__ == "__main__":

@@ -13,8 +13,8 @@
 
   `substance_confused`는 지우지 않는다 — **retrieval 오염 지표**로는 여전히 유효하다.
 
-  python scripts/score_answer_metrics.py
-  python scripts/score_answer_metrics.py --runs frozen=eval_cameo_full.jsonl,...
+  python scripts/6_eval/score_answer_metrics.py
+  python scripts/6_eval/score_answer_metrics.py --runs frozen=eval_cameo_full.jsonl,...
 """
 
 from __future__ import annotations

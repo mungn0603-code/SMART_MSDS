@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smart-msds"
+version = "0.2.0"
+description = "KOSHA MSDS + CAMEO 68-group chemical compatibility assessment and evidence-grounded explanation system"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "streamlit>=1.38.0,<2.0.0",
+    "pandas>=2.2.0,<3.0.0",
+    "numpy>=1.26.0,<3.0.0",
+    "jinja2>=3.1.0,<4.0.0",
+    "python-docx>=1.1.0,<2.0.0",
+    "reportlab>=4.2.0,<5.0.0",
+]
+
+[project.optional-dependencies]
+retrieval = [
+    "faiss-cpu>=1.8.0,<2.0.0",
+    "sentence-transformers>=3.0.0,<5.0.0",
+    "torch>=2.2.0,<3.0.0",
+    "kiwipiepy>=0.18.0,<1.0.0",
+    "rank-bm25>=0.2.2,<1.0.0",
+]
+dev = [
+    "pytest>=8.0.0,<10.0.0",
+    "ruff>=0.6.0,<1.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

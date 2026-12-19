@@ -18,8 +18,8 @@ retrieval을 이미 고정해뒀기 때문에(frozen_retrieval_top10.jsonl) 로�
 torch/FAISS 로컬 모델 반복 로딩 문제로, 이 경로와 무관 — docs/HANDOFF.md §0-1 참고).
 개별 실패는 error 필드에 기록하고 배치를 막지 않는다(기존 동작 유지).
 
-  python 04_rag_agent/run_cameo_full.py --n 20 --workers 8   # 소규모 동시성 검증 먼저
-  python 04_rag_agent/run_cameo_full.py --workers 8          # 전체(이어서 실행 가능)
+  python scripts/5_generation/run_cameo_full.py --n 20 --workers 8   # 소규모 동시성 검증 먼저
+  python scripts/5_generation/run_cameo_full.py --workers 8          # 전체(이어서 실행 가능)
 """
 
 from __future__ import annotations

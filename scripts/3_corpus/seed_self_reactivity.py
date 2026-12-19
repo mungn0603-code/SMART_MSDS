@@ -7,7 +7,7 @@ self_reactivity 테이블 채우기 (68개 CAMEO 그룹 자기반응성)
 정보 부족 그룹(#36)은 기각정책에 따라 Unknown 유지.
 idempotent: UPDATE만 수행, 행은 이미 68개 존재(schema 초기화 시 생성).
 """
-import sqlite3, os
+import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,25 +87,37 @@ DATA = [
 ]
 
 def main():
-    assert len(DATA) == 68, f"expected 68 rows, got {len(DATA)}"
-    con = sqlite3.connect(DB_PATH)
-    cur = con.cursor()
-    cur.executemany(
-        "UPDATE self_reactivity SET category = ?, notes = ? WHERE group_id = ?",
-        [(cat, notes, gid) for gid, cat, notes in DATA],
-    )
-    con.commit()
+    import argparse
+    from contextlib import closing
 
-    cur.execute("SELECT category, COUNT(*) FROM self_reactivity GROUP BY category ORDER BY category")
-    breakdown = cur.fetchall()
-    cur.execute("SELECT COUNT(*) FROM self_reactivity WHERE category='Unknown'")
-    unknown_ct = cur.fetchone()[0]
-    cur.execute("SELECT COUNT(*) FROM self_reactivity")
-    total_ct = cur.fetchone()[0]
+    ap = argparse.ArgumentParser(description="68개 CAMEO 그룹 자기반응성(self_reactivity) 테이블 업데이트")
+    ap.add_argument("--db", type=Path, default=DB_PATH, help="대상 SQLite DB 경로")
+    ap.add_argument("--dry-run", action="store_true", help="DB를 수정하지 않고 대상 건수만 확인")
+    args = ap.parse_args()
+
+    assert len(DATA) == 68, f"expected 68 rows, got {len(DATA)}"
+    if args.dry_run:
+        print(f"dry-run: {len(DATA)}개 그룹 업데이트 예정 (db={args.db})")
+        return
+
+    with closing(sqlite3.connect(args.db)) as con:
+        cur = con.cursor()
+        cur.executemany(
+            "UPDATE self_reactivity SET category = ?, notes = ? WHERE group_id = ?",
+            [(cat, notes, gid) for gid, cat, notes in DATA],
+        )
+        con.commit()
+
+        cur.execute("SELECT category, COUNT(*) FROM self_reactivity GROUP BY category ORDER BY category")
+        breakdown = cur.fetchall()
+        cur.execute("SELECT COUNT(*) FROM self_reactivity WHERE category='Unknown'")
+        unknown_ct = cur.fetchone()[0]
+        cur.execute("SELECT COUNT(*) FROM self_reactivity")
+        total_ct = cur.fetchone()[0]
 
     print("category breakdown:", breakdown)
     print("total rows:", total_ct, "| Unknown remaining:", unknown_ct)
-    con.close()
+
 
 if __name__ == "__main__":
     main()

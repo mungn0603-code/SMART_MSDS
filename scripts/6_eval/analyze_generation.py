@@ -16,11 +16,10 @@ generate_baseline.py(STEP3) + eval_generation.py(STEP4) 산출물을 join해서:
 
 from __future__ import annotations
 
+import argparse
 import json
 import random
 import sqlite3
-import sys
-from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -54,8 +53,18 @@ def bucket4(gen: dict, ev: dict) -> str:
 
 
 def main() -> None:
+    global GEN_PATH, EVAL_PATH, OUT_SUMMARY, OUT_SAMPLE
+    ap = argparse.ArgumentParser(description="STEP 5 Retrieval x Generation 분리 분석")
+    ap.add_argument("--gen", type=Path, default=GEN_PATH, help="생성 결과 jsonl 경로")
+    ap.add_argument("--eval", type=Path, default=EVAL_PATH, help="채점 결과 jsonl 경로")
+    ap.add_argument("--out-summary", type=Path, default=OUT_SUMMARY, help="요약 JSON 출력 경로")
+    ap.add_argument("--out-sample", type=Path, default=OUT_SAMPLE, help="실패 샘플 JSONL 출력 경로")
+    args = ap.parse_args()
+
+    GEN_PATH, EVAL_PATH, OUT_SUMMARY, OUT_SAMPLE = args.gen, args.eval, args.out_summary, args.out_sample
+
     if not GEN_PATH.exists() or not EVAL_PATH.exists():
-        raise SystemExit("generate_baseline.py / eval_generation.py 결과가 모두 있어야 함")
+        raise SystemExit("scripts/5_generation/generate_baseline.py / src/eval_generation.py 결과가 모두 있어야 함")
 
     gen_rows = {r["query_id"]: r for r in load_jsonl(GEN_PATH) if r.get("error") is None}
     eval_rows = {r["query_id"]: r for r in load_jsonl(EVAL_PATH)}

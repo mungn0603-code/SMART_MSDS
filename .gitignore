@@ -1,17 +1,17 @@
 # Secrets - 실제 키 값은 이 파일들 안에만 존재, git에 올리지 않음
 .env
 
-# Python
+# Python / test / lint caches
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
 
-# 실행 로그/자동 백업 스냅샷 - 재실행 시 다시 생성됨, 기록은 archive/ 참고
-# (archive/ 안의 사본은 기록 목적이므로 예외 처리)
+# 실행 로그/자동 백업 스냅샷/아카이브
 *.log
 *.bak
 *.round*.bak
-!archive/**/*.log
-!archive/**/*.bak
+archive/
 
 # RAG 빌드 산출물 - pipeline.py/retrieval.py 재실행하면 그대로 재생성됨(순수 CPU 재계산,
 # API 비용 없음). 8천개 넘는 청크 markdown + 임베딩/BM25 캐시를 git에 담을 이유 없음.
